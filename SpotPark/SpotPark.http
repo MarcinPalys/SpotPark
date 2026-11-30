@@ -1,6 +1,40 @@
 @SpotPark_HostAddress = http://localhost:5233
+# Paste a JWT from POST /api/auth/login here
+@token =
 
-GET {{SpotPark_HostAddress}}/weatherforecast/
+### Availability windows of a spot
+GET {{SpotPark_HostAddress}}/api/parking-spots/1/availability
 Accept: application/json
 
-###
+### Free slots (availability minus reservations), defaults to the next 30 days
+GET {{SpotPark_HostAddress}}/api/parking-spots/1/availability/free-slots?from=2027-01-04T00:00:00Z&to=2027-01-11T00:00:00Z
+Accept: application/json
+
+### Owner adds an availability window
+POST {{SpotPark_HostAddress}}/api/parking-spots/1/availability
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "startDate": "2027-01-04T07:00:00Z",
+  "endDate": "2027-01-04T17:00:00Z"
+}
+
+### Owner removes an availability window
+DELETE {{SpotPark_HostAddress}}/api/parking-spots/1/availability/1
+Authorization: Bearer {{token}}
+
+### Spots bookable for the whole period near a point (Kraków centre, 3 km)
+GET {{SpotPark_HostAddress}}/api/parking-spots/available?start=2027-01-04T08:00:00Z&end=2027-01-04T12:00:00Z&lat=50.0614&lng=19.9366&radius=3
+Accept: application/json
+
+### Reservation (must fit inside availability windows)
+POST {{SpotPark_HostAddress}}/api/reservations
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "parkingSpotId": 1,
+  "startDate": "2027-01-04T08:00:00Z",
+  "endDate": "2027-01-04T12:00:00Z"
+}

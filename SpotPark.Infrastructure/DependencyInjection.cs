@@ -52,6 +52,7 @@ public static class DependencyInjection
         services.AddScoped(typeof(IRepository<>), typeof(Repository<>));
         services.AddScoped<IParkingSpotRepository, ParkingSpotRepository>();
         services.AddScoped<IReservationRepository, ReservationRepository>();
+        services.AddScoped<IParkingSpotAvailabilityRepository, ParkingSpotAvailabilityRepository>();
 
         // Services
         services.AddScoped<IIdentityService, IdentityService>();

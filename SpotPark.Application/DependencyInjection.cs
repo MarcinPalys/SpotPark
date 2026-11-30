@@ -1,4 +1,5 @@
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using SpotPark.Application.Interfaces;
 using SpotPark.Application.Services;
 
@@ -12,6 +13,8 @@ public static class DependencyInjection
         services.AddScoped<IParkingSpotService, ParkingSpotService>();
         services.AddScoped<IReservationService, ReservationService>();
         services.AddScoped<IUserService, UserService>();
+        services.AddScoped<IAvailabilityService, AvailabilityService>();
+        services.TryAddSingleton(TimeProvider.System);
         return services;
     }
 }

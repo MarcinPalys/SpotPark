@@ -41,6 +41,19 @@ public class ParkingSpotController : ControllerBase
         return Ok(spots);
     }
 
+    /// <summary>Spots that can be booked for the whole period, optionally near a point.</summary>
+    [HttpGet("available")]
+    public async Task<ActionResult<IEnumerable<ParkingSpotResponse>>> GetAvailable(
+        [FromQuery] DateTime start,
+        [FromQuery] DateTime end,
+        [FromQuery] double? lat,
+        [FromQuery] double? lng,
+        [FromQuery] double radius = 5.0)
+    {
+        var result = await _service.SearchAvailableAsync(start, end, lat, lng, radius);
+        return result.Success ? Ok(result.Value) : BadRequest(new { error = result.Error });
+    }
+
     [HttpGet("my")]
     [Authorize]
     public async Task<ActionResult<IEnumerable<ParkingSpotResponse>>> GetMySpots()

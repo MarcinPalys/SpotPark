@@ -7,4 +7,7 @@ public interface IReservationRepository : IRepository<Reservation>
     Task<IEnumerable<Reservation>> GetByDriverAsync(string driverId);
     Task<IEnumerable<Reservation>> GetByParkingSpotAsync(int parkingSpotId);
     Task<Reservation?> GetByIdWithDetailsAsync(int id);
+
+    /// <summary>Non-cancelled reservations of the spot overlapping [start, end), ordered by start.</summary>
+    Task<IEnumerable<Reservation>> GetActiveOverlappingAsync(int parkingSpotId, DateTime start, DateTime end);
 }

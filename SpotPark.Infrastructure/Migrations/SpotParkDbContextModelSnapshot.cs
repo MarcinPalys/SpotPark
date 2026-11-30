@@ -200,6 +200,36 @@ namespace SpotPark.Infrastructure.Migrations
                     b.ToTable("ParkingSpots");
                 });
 
+            modelBuilder.Entity("SpotPark.Domain.Entities.ParkingSpotAvailability", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("EndDate")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("ParkingSpotId")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("StartDate")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ParkingSpotId", "StartDate");
+
+                    b.ToTable("ParkingSpotAvailabilities", t =>
+                        {
+                            t.HasCheckConstraint("CK_ParkingSpotAvailability_Range", "\"EndDate\" > \"StartDate\"");
+                        });
+                });
+
             modelBuilder.Entity("SpotPark.Domain.Entities.ParkingSpotImage", b =>
                 {
                     b.Property<int>("Id")
@@ -470,6 +500,17 @@ namespace SpotPark.Infrastructure.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("SpotPark.Domain.Entities.ParkingSpotAvailability", b =>
+                {
+                    b.HasOne("SpotPark.Domain.Entities.ParkingSpot", "ParkingSpot")
+                        .WithMany("Availabilities")
+                        .HasForeignKey("ParkingSpotId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("ParkingSpot");
+                });
+
             modelBuilder.Entity("SpotPark.Domain.Entities.ParkingSpotImage", b =>
                 {
                     b.HasOne("SpotPark.Domain.Entities.ParkingSpot", "ParkingSpot")
@@ -528,6 +569,8 @@ namespace SpotPark.Infrastructure.Migrations
 
             modelBuilder.Entity("SpotPark.Domain.Entities.ParkingSpot", b =>
                 {
+                    b.Navigation("Availabilities");
+
                     b.Navigation("Images");
 
                     b.Navigation("Reservations");

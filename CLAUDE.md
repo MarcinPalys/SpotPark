@@ -548,7 +548,17 @@ POST   /api/parking-spots                    - Dodanie nowego miejsca
 PUT    /api/parking-spots/{id}               - Edycja miejsca
 DELETE /api/parking-spots/{id}               - Usunięcie miejsca
 GET    /api/parking-spots/search?lat&lng    - Wyszukiwanie po lokalizacji
+GET    /api/parking-spots/available?start&end[&lat&lng&radius] - Miejsca wolne w całym przedziale (dostępność + brak rezerwacji)
 ```
+
+#### AvailabilityController (terminy dostępności ustalane przez właściciela)
+```
+GET    /api/parking-spots/{id}/availability?from&to       - Okna dostępności miejsca
+GET    /api/parking-spots/{id}/availability/free-slots?from&to - Wolne przedziały do rezerwacji (domyślnie 30 dni, maks. 92)
+POST   /api/parking-spots/{id}/availability               - Dodanie okna { startDate, endDate } (tylko właściciel; 409 przy nakładaniu)
+DELETE /api/parking-spots/{id}/availability/{windowId}    - Usunięcie okna (tylko właściciel; 409 gdy są nadchodzące rezerwacje)
+```
+Rezerwacja (`POST /api/reservations`) musi w całości mieścić się w oknach dostępności — sąsiadujące okna liczą się jako ciągłe. Daty wysyłamy w ISO 8601 z `Z` lub offsetem (UTC).
 
 #### ReservationController
 ```

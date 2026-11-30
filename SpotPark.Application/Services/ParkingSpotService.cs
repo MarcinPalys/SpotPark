@@ -1,7 +1,9 @@
+using SpotPark.Application.Common;
 using SpotPark.Application.DTOs.ParkingSpots;
 using SpotPark.Application.Interfaces;
 using SpotPark.Domain.Entities;
 using SpotPark.Domain.Interfaces.Repositories;
+using SpotPark.Domain.Services;
 
 namespace SpotPark.Application.Services;
 
@@ -82,6 +84,28 @@ public class ParkingSpotService : IParkingSpotService
     {
         var spots = await _repository.GetByOwnerAsync(ownerId);
         return spots.Select(MapToResponse);
+    }
+
+    public async Task<ServiceResult<IEnumerable<ParkingSpotResponse>>> SearchAvailableAsync(
+        DateTime start, DateTime end, double? latitude, double? longitude, double radiusKm)
+    {
+        var startUtc = start.ToUtc();
+        var endUtc = end.ToUtc();
+
+        if (startUtc >= endUtc)
+            return ServiceResult<IEnumerable<ParkingSpotResponse>>.Invalid("Start date must be before end date");
+        if (latitude.HasValue != longitude.HasValue)
+            return ServiceResult<IEnumerable<ParkingSpotResponse>>.Invalid("Provide both 'lat' and 'lng', or neither");
+        if (radiusKm <= 0)
+            return ServiceResult<IEnumerable<ParkingSpotResponse>>.Invalid("Radius must be positive");
+
+        var spots = await _repository.GetAvailableByDateAsync(startUtc, endUtc);
+
+        if (latitude.HasValue && longitude.HasValue)
+            spots = spots.Where(p =>
+                GeoDistance.Kilometres(p.Latitude, p.Longitude, latitude.Value, longitude.Value) <= radiusKm);
+
+        return ServiceResult<IEnumerable<ParkingSpotResponse>>.Ok(spots.Select(MapToResponse).ToList());
     }
 
     private static ParkingSpotResponse MapToResponse(ParkingSpot spot) => new()

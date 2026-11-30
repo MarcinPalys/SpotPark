@@ -17,4 +17,5 @@ public class ParkingSpot
     public ICollection<ParkingSpotImage> Images { get; set; } = new List<ParkingSpotImage>();
     public ICollection<Reservation> Reservations { get; set; } = new List<Reservation>();
     public ICollection<Review> Reviews { get; set; } = new List<Review>();
+    public ICollection<ParkingSpotAvailability> Availabilities { get; set; } = new List<ParkingSpotAvailability>();
 }

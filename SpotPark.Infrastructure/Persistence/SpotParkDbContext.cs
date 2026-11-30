@@ -15,6 +15,7 @@ public class SpotParkDbContext : IdentityDbContext<ApplicationUser>
     public DbSet<Reservation> Reservations { get; set; }
     public DbSet<Payment> Payments { get; set; }
     public DbSet<Review> Reviews { get; set; }
+    public DbSet<ParkingSpotAvailability> ParkingSpotAvailabilities { get; set; }
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -41,6 +42,17 @@ public class SpotParkDbContext : IdentityDbContext<ApplicationUser>
         {
             e.ToTable(t => t.HasCheckConstraint("CK_Review_Rating", "\"Rating\" BETWEEN 1 AND 5"));
             e.HasOne<ApplicationUser>().WithMany().HasForeignKey(r => r.AuthorId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<ParkingSpotAvailability>(e =>
+        {
+            e.ToTable(t => t.HasCheckConstraint(
+                "CK_ParkingSpotAvailability_Range", "\"EndDate\" > \"StartDate\""));
+            e.HasOne(a => a.ParkingSpot)
+                .WithMany(p => p.Availabilities)
+                .HasForeignKey(a => a.ParkingSpotId)
+                .OnDelete(DeleteBehavior.Cascade);
+            e.HasIndex(a => new { a.ParkingSpotId, a.StartDate });
         });
     }
 }
