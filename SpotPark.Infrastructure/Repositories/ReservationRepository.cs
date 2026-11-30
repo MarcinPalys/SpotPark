@@ -51,4 +51,13 @@ public class ReservationRepository : Repository<Reservation>, IReservationReposi
             .OrderBy(r => r.StartDate)
             .ToListAsync();
     }
+
+    public async Task<IEnumerable<Reservation>> GetExpiredPendingAsync(DateTime now)
+    {
+        return await _context.Reservations
+            .Where(r => r.Status == ReservationStatus.Pending &&
+                        r.PaymentDeadline != null && r.PaymentDeadline <= now)
+            .Include(r => r.Payment)
+            .ToListAsync();
+    }
 }

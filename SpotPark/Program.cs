@@ -1,4 +1,5 @@
 using SpotPark.Application;
+using SpotPark.BackgroundServices;
 using SpotPark.Infrastructure;
 using SpotPark.Middleware;
 
@@ -18,6 +19,7 @@ builder.Services.AddCors(options =>
 
 builder.Services.AddApplication();
 builder.Services.AddInfrastructure(builder.Configuration);
+builder.Services.AddHostedService<UnpaidReservationCleanupService>();
 
 var app = builder.Build();
 

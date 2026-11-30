@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Options;
 using SpotPark.Application.Common;
 using SpotPark.Application.DTOs.Reservations;
 using SpotPark.Application.Interfaces;
@@ -14,17 +15,20 @@ public class ReservationService : IReservationService
     private readonly IParkingSpotRepository _parkingSpotRepository;
     private readonly IParkingSpotAvailabilityRepository _availabilityRepository;
     private readonly TimeProvider _timeProvider;
+    private readonly PaymentOptions _paymentOptions;
 
     public ReservationService(
         IReservationRepository reservationRepository,
         IParkingSpotRepository parkingSpotRepository,
         IParkingSpotAvailabilityRepository availabilityRepository,
-        TimeProvider timeProvider)
+        TimeProvider timeProvider,
+        IOptions<PaymentOptions> paymentOptions)
     {
         _reservationRepository = reservationRepository;
         _parkingSpotRepository = parkingSpotRepository;
         _availabilityRepository = availabilityRepository;
         _timeProvider = timeProvider;
+        _paymentOptions = paymentOptions.Value;
     }
 
     public async Task<IEnumerable<ReservationResponse>> GetUserReservationsAsync(string userId)
@@ -74,7 +78,9 @@ public class ReservationService : IReservationService
             StartDate = start,
             EndDate = end,
             TotalCost = totalCost,
-            Status = ReservationStatus.Confirmed
+            // Holds the slot until paid; confirmed by PaymentService, cancelled automatically after the deadline.
+            Status = ReservationStatus.Pending,
+            PaymentDeadline = _timeProvider.GetUtcNow().UtcDateTime.AddMinutes(_paymentOptions.PaymentDeadlineMinutes)
         };
 
         await _reservationRepository.AddAsync(reservation);
@@ -86,12 +92,14 @@ public class ReservationService : IReservationService
 
     public async Task<bool> CancelAsync(int id, string userId)
     {
-        var reservation = await _reservationRepository.GetByIdAsync(id);
+        var reservation = await _reservationRepository.GetByIdWithDetailsAsync(id);
         if (reservation == null || reservation.DriverId != userId) return false;
         if (reservation.Status is ReservationStatus.Cancelled or ReservationStatus.Completed) return false;
 
         reservation.Status = ReservationStatus.Cancelled;
-        _reservationRepository.Update(reservation);
+        // An unfinished payment attempt is abandoned. Refunds of completed payments are not implemented yet.
+        if (reservation.Payment is { Status: PaymentStatus.Pending } payment)
+            payment.Status = PaymentStatus.Failed;
         await _reservationRepository.SaveChangesAsync();
         return true;
     }
@@ -107,6 +115,8 @@ public class ReservationService : IReservationService
         EndDate = r.EndDate,
         TotalCost = r.TotalCost,
         Status = r.Status,
-        CreatedAt = r.CreatedAt
+        CreatedAt = r.CreatedAt,
+        PaymentDeadline = r.PaymentDeadline,
+        PaymentStatus = r.Payment?.Status
     };
 }

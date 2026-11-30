@@ -36,6 +36,9 @@ public class SpotParkDbContext : IdentityDbContext<ApplicationUser>
         modelBuilder.Entity<Payment>(e =>
         {
             e.Property(p => p.Amount).HasColumnType("decimal(10,2)");
+            e.Property(p => p.Currency).HasMaxLength(3);
+            e.Property(p => p.SessionId).HasMaxLength(100);
+            e.HasIndex(p => p.SessionId).IsUnique();
         });
 
         modelBuilder.Entity<Review>(e =>

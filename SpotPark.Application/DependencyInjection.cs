@@ -14,6 +14,7 @@ public static class DependencyInjection
         services.AddScoped<IReservationService, ReservationService>();
         services.AddScoped<IUserService, UserService>();
         services.AddScoped<IAvailabilityService, AvailabilityService>();
+        services.AddScoped<IPaymentService, PaymentService>();
         services.TryAddSingleton(TimeProvider.System);
         return services;
     }

@@ -266,11 +266,24 @@ namespace SpotPark.Infrastructure.Migrations
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<string>("Currency")
+                        .IsRequired()
+                        .HasMaxLength(3)
+                        .HasColumnType("character varying(3)");
+
                     b.Property<int>("Method")
                         .HasColumnType("integer");
 
+                    b.Property<DateTime?>("PaidAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<int>("ReservationId")
                         .HasColumnType("integer");
+
+                    b.Property<string>("SessionId")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
 
                     b.Property<int>("Status")
                         .HasColumnType("integer");
@@ -281,6 +294,9 @@ namespace SpotPark.Infrastructure.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("ReservationId")
+                        .IsUnique();
+
+                    b.HasIndex("SessionId")
                         .IsUnique();
 
                     b.ToTable("Payments");
@@ -306,6 +322,9 @@ namespace SpotPark.Infrastructure.Migrations
 
                     b.Property<int>("ParkingSpotId")
                         .HasColumnType("integer");
+
+                    b.Property<DateTime?>("PaymentDeadline")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<DateTime>("StartDate")
                         .HasColumnType("timestamp with time zone");

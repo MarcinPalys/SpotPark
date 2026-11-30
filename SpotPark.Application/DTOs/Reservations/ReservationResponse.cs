@@ -14,4 +14,9 @@ public class ReservationResponse
     public decimal TotalCost { get; set; }
     public ReservationStatus Status { get; set; }
     public DateTime CreatedAt { get; set; }
+
+    /// <summary>For Pending (unpaid) reservations: pay before this moment or the reservation is cancelled.</summary>
+    public DateTime? PaymentDeadline { get; set; }
+
+    public PaymentStatus? PaymentStatus { get; set; }
 }

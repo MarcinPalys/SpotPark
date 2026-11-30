@@ -38,3 +38,16 @@ Content-Type: application/json
   "startDate": "2027-01-04T08:00:00Z",
   "endDate": "2027-01-04T12:00:00Z"
 }
+
+### Start paying a pending reservation -> open "redirectUrl" in a browser
+POST {{SpotPark_HostAddress}}/api/payments
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "reservationId": 1
+}
+
+### Payment status (after returning from the gateway)
+GET {{SpotPark_HostAddress}}/api/payments/1
+Authorization: Bearer {{token}}

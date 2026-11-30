@@ -3,5 +3,8 @@ namespace SpotPark.Domain.Enums;
 public enum PaymentMethod
 {
     Przelewy24,
-    Card
+    Card,
+
+    /// <summary>Simulated gateway for local development (no real money).</summary>
+    Mock
 }

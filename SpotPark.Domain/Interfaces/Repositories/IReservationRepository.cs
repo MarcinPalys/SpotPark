@@ -10,4 +10,7 @@ public interface IReservationRepository : IRepository<Reservation>
 
     /// <summary>Non-cancelled reservations of the spot overlapping [start, end), ordered by start.</summary>
     Task<IEnumerable<Reservation>> GetActiveOverlappingAsync(int parkingSpotId, DateTime start, DateTime end);
+
+    /// <summary>Pending (unpaid) reservations whose payment deadline has passed, with their payment.</summary>
+    Task<IEnumerable<Reservation>> GetExpiredPendingAsync(DateTime now);
 }

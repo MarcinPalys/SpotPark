@@ -11,6 +11,12 @@ public class Reservation
     public ReservationStatus Status { get; set; } = ReservationStatus.Pending;
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 
+    /// <summary>
+    /// While the reservation is Pending, the time by which it has to be paid.
+    /// Unpaid reservations past this moment are cancelled and free the spot again.
+    /// </summary>
+    public DateTime? PaymentDeadline { get; set; }
+
     public string DriverId { get; set; } = string.Empty;
 
     public int ParkingSpotId { get; set; }
