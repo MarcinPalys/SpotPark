@@ -1,87 +1,211 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { parkingSpotService } from '../services/parkingSpotService';
 import { StorageFullError } from '../services/localSpotStore';
-import PhotoUpload from '../components/PhotoUpload';
 import { useAuth } from '../context/AuthContext';
 import AddressSearch from '../components/map/AddressSearch';
-import LocationPicker from '../components/map/LocationPicker';
 import Icon from '../components/Icon';
+import { compressImage } from '../utils/image';
+import { isTime, timeToMinutes } from '../utils/time';
 import '../styles/add-spot.css';
 
-const AMENITIES = ['Garaż', 'Zadaszone', 'Monitoring', 'Brama / szlaban', 'Ładowarka EV', 'Dostęp 24/7'];
-const PRICE_PRESETS = [4, 6, 8, 10];
-const TITLE_MAX = 80;
-const DESCRIPTION_MAX = 500;
-// Rough estimate used only for the earnings hint.
-const EST_HOURS_PER_DAY = 6;
-const EST_DAYS_PER_MONTH = 22;
+// Based on the Google Stitch design "nazwa1" (Dodaj miejsce parkingowe), in SpotPark colours,
+// widened into a two-column layout: form on the left, live summary + publish on the right.
+
+const DRAFT_KEY = 'spotpark.addSpotDraft';
+
+const DISTRICTS = [
+  'Stare Miasto', 'Kazimierz', 'Grzegórzki', 'Prądnik Czerwony', 'Prądnik Biały', 'Krowodrza', 'Bronowice',
+  'Zwierzyniec', 'Dębniki', 'Łagiewniki-Borek Fałęcki', 'Swoszowice', 'Podgórze Duchackie', 'Bieżanów-Prokocim',
+  'Podgórze', 'Czyżyny', 'Mistrzejowice', 'Bieńczyce', 'Wzgórza Krzesławickie', 'Nowa Huta',
+];
+
+const SPOT_TYPES = [
+  { key: 'garage', icon: 'car', title: 'Garaż podziemny', text: 'Zadaszone stanowisko w hali', short: 'Garaż' },
+  { key: 'block', icon: 'building', title: 'Pod blokiem', text: 'Zewnętrzne, za szlabanem', short: 'Pod blokiem' },
+  { key: 'courtyard', icon: 'home', title: 'Prywatne podwórze', text: 'Za bramą posesji / kamienicy', short: 'Podwórze' },
+];
+
+const ACCESS_METHODS = [
+  { key: 'gsm', label: 'Szlaban otwierany telefonem (GSM)', tag: 'Szlaban GSM' },
+  { key: 'pin', label: 'Jednorazowy kod PIN do bramy', tag: 'Kod do bramy' },
+  { key: 'remote', label: 'Odbiór pilota na portierni / w skrytce', tag: 'Brama na pilota' },
+];
+
+const DAYS = ['Pon', 'Wt', 'Śr', 'Czw', 'Pt', 'Sob', 'Nd'];
+const PRICE_PRESETS = [6, 8, 10, 12];
+const WEEKS_PER_MONTH = 4.33;
+const ASSUMED_OCCUPANCY = 0.44; // share of free hours that actually get booked (rough estimate)
+
+const EMPTY_DRAFT = {
+  location: null, // { address, lat, lng } — set by picking an address suggestion
+  district: '',
+  type: 'garage',
+  spotNumber: '',
+  access: 'gsm',
+  price: '8',
+  days: [0, 1, 2, 3, 4],
+  from: '08:00',
+  to: '18:00',
+};
+
+function loadDraft() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(DRAFT_KEY) ?? 'null');
+    return saved ? { ...EMPTY_DRAFT, ...saved, location: saved.location?.pending ? null : saved.location } : EMPTY_DRAFT;
+  } catch {
+    return EMPTY_DRAFT;
+  }
+}
+
+function clearDraft() {
+  try {
+    localStorage.removeItem(DRAFT_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+/** [0,1,2,3,4] -> "Pon–Pt", all days -> "codziennie", otherwise "Pon, Śr, Sob". */
+function formatDays(days) {
+  const sorted = [...days].sort((a, b) => a - b);
+  if (!sorted.length) return 'brak dni';
+  if (sorted.length === 7) return 'codziennie';
+  const consecutive = sorted.every((d, i) => i === 0 || d === sorted[i - 1] + 1);
+  if (consecutive && sorted.length > 2) return `${DAYS[sorted[0]]}–${DAYS[sorted.at(-1)]}`;
+  return sorted.map((d) => DAYS[d]).join(', ');
+}
+
+const streetOf = (address) => address.split(',')[0].replace(/^ul\.\s*/i, '').trim();
+
+const formatMoney = (value) =>
+  `${value.toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} zł`;
+
+function StepHead({ number, title, text }) {
+  return (
+    <div className="sp-step-head">
+      <span className="sp-step-number">{number}</span>
+      <div>
+        <h2>{title}</h2>
+        <p>{text}</p>
+      </div>
+    </div>
+  );
+}
 
 export default function AddParkingSpotPage() {
   const navigate = useNavigate();
   const { isAuthenticated } = useAuth();
 
-  const [location, setLocation] = useState(null); // { address, lat, lng, pending? }
-  const [address, setAddress] = useState('');
-  const [prevLocation, setPrevLocation] = useState(null);
-  const [title, setTitle] = useState('');
-  const [description, setDescription] = useState('');
-  const [amenities, setAmenities] = useState([]);
-  const [price, setPrice] = useState('');
-  const [photos, setPhotos] = useState([]); // { id, url }
+  const [draft, setDraft] = useState(loadDraft);
+  const [prevLocation, setPrevLocation] = useState(draft.location);
+  const [photo, setPhoto] = useState(null); // JPEG data URL (not part of the draft — too large)
+  const [photoError, setPhotoError] = useState('');
   const [submitted, setSubmitted] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
+  const fileRef = useRef(null);
 
-  // Pre-fill the editable address whenever a new location is resolved.
+  const update = (patch) => setDraft((d) => ({ ...d, ...patch }));
+  const { location } = draft;
+
+  // Auto-fill the district from the chosen address.
   if (location !== prevLocation) {
     setPrevLocation(location);
-    if (location && !location.pending) setAddress(location.address);
-    if (!location) setAddress('');
+    if (location) {
+      const found = DISTRICTS.find((name) => location.address.toLowerCase().includes(name.toLowerCase()));
+      if (found && found !== draft.district) update({ district: found });
+    }
   }
 
-  const priceValue = Number(price.replace(',', '.'));
+  // Autosave the draft on every change.
+  useEffect(() => {
+    try {
+      localStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
+    } catch {
+      // storage unavailable — the draft is only a convenience
+    }
+  }, [draft]);
+
+  // ----- derived -----
+  const priceValue = Number(String(draft.price).replace(',', '.'));
+  const timesValid = isTime(draft.from) && isTime(draft.to) && timeToMinutes(draft.to) > timeToMinutes(draft.from);
+  const hoursPerDay = timesValid ? (timeToMinutes(draft.to) - timeToMinutes(draft.from)) / 60 : 0;
+  const freeHoursPerMonth = Math.round(hoursPerDay * draft.days.length * WEEKS_PER_MONTH);
+  const monthlyEstimate = priceValue > 0 ? Math.round(priceValue * freeHoursPerMonth * ASSUMED_OCCUPANCY) : 0;
+  const spotType = SPOT_TYPES.find((t) => t.key === draft.type) ?? SPOT_TYPES[0];
+  const access = ACCESS_METHODS.find((a) => a.key === draft.access) ?? ACCESS_METHODS[0];
+
   const errors = {};
-  if (!location || location.pending) errors.location = 'Wskaż miejsce na mapie albo wyszukaj adres.';
-  if (location && !location.pending && !address.trim()) errors.address = 'Podaj adres, który zobaczą kierowcy.';
-  if (title.trim().length < 5) errors.title = 'Tytuł musi mieć co najmniej 5 znaków.';
-  if (!(priceValue >= 1 && priceValue <= 200)) errors.price = 'Podaj cenę od 1 do 200 zł za godzinę.';
-  const isValid = Object.keys(errors).length === 0;
+  if (!location) errors.location = 'Wybierz adres z listy podpowiedzi.';
+  if (!(priceValue >= 1 && priceValue <= 200)) errors.price = 'Podaj stawkę od 1 do 200 zł za godzinę.';
+  if (!draft.days.length) errors.days = 'Zaznacz przynajmniej jeden dzień.';
+  if (!timesValid) errors.hours = 'Godzina „Dostępne do” musi być późniejsza niż „Dostępne od”.';
   const showError = (field) => submitted && errors[field];
 
-  const toggleAmenity = (name) =>
-    setAmenities((list) => (list.includes(name) ? list.filter((a) => a !== name) : [...list, name]));
+  // ----- handlers -----
+  const toggleDay = (index) =>
+    update({ days: draft.days.includes(index) ? draft.days.filter((d) => d !== index) : [...draft.days, index] });
+
+  const back = () => navigate(isAuthenticated ? '/dashboard' : '/');
+  const cancel = () => {
+    clearDraft();
+    back();
+  };
+
+  const pickPhoto = async (file) => {
+    setPhotoError('');
+    if (!file) return;
+    if (!file.type.startsWith('image/')) { setPhotoError('Wybierz plik graficzny (JPG, PNG, WebP).'); return; }
+    if (file.size > 15 * 1024 * 1024) { setPhotoError('Zdjęcie jest za duże (maks. 15 MB).'); return; }
+    try {
+      setPhoto(await compressImage(file));
+    } catch {
+      setPhotoError('Nie udało się wczytać zdjęcia.');
+    }
+  };
+
+  const buildPayload = () => {
+    const address = draft.district && !location.address.includes(draft.district)
+      ? `${location.address}, ${draft.district}`
+      : location.address;
+    const details = [
+      draft.spotNumber.trim() && `Stanowisko: ${draft.spotNumber.trim()}`,
+      `Wjazd: ${access.label}`,
+      `Dostępność: ${formatDays(draft.days)}, ${draft.from}–${draft.to}`,
+    ].filter(Boolean).join('\n');
+
+    // The API only stores title/description/address/coords/price, so the extra
+    // fields go into the description ("Udogodnienia:" drives filters and detail tiles).
+    return {
+      title: `${streetOf(location.address)} — ${spotType.short}`,
+      description: `${details}\n\nUdogodnienia: ${spotType.short}, ${access.tag}`,
+      address,
+      latitude: location.lat,
+      longitude: location.lng,
+      pricePerHour: Math.round(priceValue * 100) / 100,
+    };
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setSubmitted(true);
     setSaveError('');
-    if (!isValid) {
-      document.querySelector('.field-error')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    if (Object.keys(errors).length) {
+      requestAnimationFrame(() =>
+        document.querySelector('.field-error')?.scrollIntoView({ behavior: 'smooth', block: 'center' }));
       return;
     }
-
-    const fullDescription = [
-      description.trim(),
-      amenities.length ? `Udogodnienia: ${amenities.join(', ')}` : '',
-    ].filter(Boolean).join('\n\n');
-
-    const payload = {
-      title: title.trim(),
-      description: fullDescription,
-      address: address.trim(),
-      latitude: location.lat,
-      longitude: location.lng,
-      pricePerHour: Math.round(priceValue * 100) / 100,
-    };
+    const payload = buildPayload();
 
     if (!isAuthenticated) {
       try {
-        const spot = parkingSpotService.createLocal({ ...payload, imageUrls: photos.map((p) => p.url) });
+        const spot = parkingSpotService.createLocal({ ...payload, imageUrls: photo ? [photo] : [] });
+        clearDraft();
         navigate(`/parking-spots/${spot.id}`, { state: { justCreated: true } });
       } catch (err) {
         setSaveError(err instanceof StorageFullError
-          ? 'Pamięć przeglądarki jest pełna. Usuń część zdjęć albo starsze ogłoszenia i spróbuj ponownie.'
+          ? 'Pamięć przeglądarki jest pełna. Usuń zdjęcie albo starsze ogłoszenia i spróbuj ponownie.'
           : 'Nie udało się zapisać miejsca w przeglądarce.');
       }
       return;
@@ -89,8 +213,9 @@ export default function AddParkingSpotPage() {
 
     setSaving(true);
     try {
-      // The API has no image upload yet, so photos are not sent to the server.
+      // The API has no image upload yet, so the photo is not sent to the server.
       const spot = await parkingSpotService.create(payload);
+      clearDraft();
       navigate(`/parking-spots/${spot.id}`, { state: { justCreated: true } });
     } catch (err) {
       setSaveError(err.response?.status === 401
@@ -101,241 +226,263 @@ export default function AddParkingSpotPage() {
     }
   };
 
-  const monthlyEstimate = priceValue > 0
-    ? Math.round(priceValue * EST_HOURS_PER_DAY * EST_DAYS_PER_MONTH)
-    : null;
+  const previewTitle = location ? `${streetOf(location.address)} — ${spotType.short}` : 'Twoje stanowisko';
+  const previewAddress = location
+    ? [location.address.split(',')[0], draft.district].filter(Boolean).join(' • ')
+    : 'Wybierz adres, aby zobaczyć podgląd';
 
   return (
     <div className="add-spot">
-      <div className="container">
-        <header className="add-spot-header">
-          <Link to="/" className="back-link"><Icon name="arrowRight" size={16} className="flip" /> Wróć do mapy</Link>
-          <span className="eyebrow">Dla gospodarzy</span>
-          <h1>Wystaw swoje miejsce parkingowe</h1>
-          <p>Uzupełnij kilka krótkich kroków. Zajmie Ci to około dwóch minut.</p>
-        </header>
-
-        {!isAuthenticated && (
-          <div className="notice">
-            <Icon name="shield" size={20} />
-            <p>
-              <strong>Nie jesteś zalogowany.</strong> Na razie ogłoszenie zapisze się tylko w tej
-              przeglądarce i będzie widoczne na Twojej mapie.{' '}
-              <Link to="/login">Zaloguj się</Link>, aby opublikować je dla wszystkich kierowców.
-            </p>
+      {/* Contextual header (task flow) */}
+      <div className="task-header">
+        <div className="task-header-inner">
+          <div className="task-header-left">
+            <button type="button" className="task-back" onClick={back}>
+              <Icon name="arrowRight" size={16} className="flip" />
+              {isAuthenticated ? 'Wróć do panelu' : 'Wróć do mapy'}
+            </button>
+            <span className="task-divider" aria-hidden="true" />
+            <img src="/favicon.png" alt="" className="task-logo" width="32" height="32" />
+            <span className="task-title">Dodaj miejsce parkingowe</span>
           </div>
-        )}
+          <span className="task-status"><Icon name="check" size={14} strokeWidth={2.4} /> Szkic zapisany automatycznie</span>
+        </div>
+      </div>
 
-        <form className="add-spot-grid" onSubmit={handleSubmit} noValidate>
-          <div className="add-spot-steps">
-            {/* STEP 1 */}
-            <section className="form-step">
-              <div className="form-step-head">
-                <span className="form-step-number">1</span>
+      <main className="add-spot-main">
+        <div className="add-spot-intro">
+          <h1>Wystaw swoje stanowisko na wynajem</h1>
+          <p>Określ lokalizację, sposób otwierania bramy, stawkę godzinową oraz dni, w których miejsce stoi puste.</p>
+          {!isAuthenticated && (
+            <p className="add-spot-login">
+              <Icon name="info" size={16} />
+              <span>
+                Nie jesteś zalogowany — ogłoszenie zapisze się tylko w tej przeglądarce.{' '}
+                <Link to="/login" state={{ from: '/parking-spots/new' }}>Zaloguj się</Link>, aby opublikować je dla wszystkich.
+              </span>
+            </p>
+          )}
+        </div>
+
+        <form className="sp-layout" onSubmit={handleSubmit} noValidate>
+          <div className="sp-sections">
+            {/* 1. Location & type */}
+            <section className="sp-card">
+              <StepHead number="1" title="Lokalizacja i typ miejsca" text="Gdzie znajduje się stanowisko i jak się do niego dostać." />
+
+              <div className="sp-grid-8-4">
                 <div>
-                  <h2>Lokalizacja</h2>
-                  <p>Wyszukaj adres albo kliknij na mapie. Pinezkę możesz przeciągnąć.</p>
-                </div>
-              </div>
-
-              <AddressSearch selectedAddress={location?.address} onSelect={setLocation} />
-              <div className={`picker-wrapper${showError('location') ? ' has-error' : ''}`}>
-                <LocationPicker value={location} onPick={setLocation} />
-                {!location && (
-                  <div className="picker-hint"><Icon name="pin" size={16} /> Kliknij na mapie, aby postawić pinezkę</div>
-                )}
-              </div>
-              {showError('location') && <p className="field-error">{errors.location}</p>}
-
-              {location && (
-                <div className="field">
-                  <label htmlFor="address">Adres widoczny w ogłoszeniu</label>
-                  <input
-                    id="address"
-                    type="text"
-                    value={location.pending ? 'Szukam adresu…' : address}
-                    onChange={(e) => setAddress(e.target.value)}
-                    disabled={location.pending}
-                    placeholder="np. ul. Dietla 50, Kazimierz"
+                  <AddressSearch
+                    variant="labeled"
+                    label="Ulica i numer budynku w Krakowie"
+                    placeholder="np. ul. Starowiślna 42"
+                    selectedAddress={location?.address}
+                    onSelect={(loc) => update({ location: loc })}
                   />
-                  <span className="field-hint">Możesz doprecyzować, np. dopisać numer bramy lub poziom garażu.</span>
-                  {showError('address') && <p className="field-error">{errors.address}</p>}
+                  {showError('location') && <p className="field-error">{errors.location}</p>}
                 </div>
-              )}
-            </section>
-
-            {/* STEP 2 */}
-            <section className="form-step">
-              <div className="form-step-head">
-                <span className="form-step-number">2</span>
-                <div>
-                  <h2>Opis miejsca</h2>
-                  <p>Krótki tytuł i kilka słów, które pomogą kierowcy podjąć decyzję.</p>
-                </div>
+                <label className="sp-field">
+                  <span>Dzielnica</span>
+                  <span className="sp-select">
+                    <select value={draft.district} onChange={(e) => update({ district: e.target.value })}>
+                      <option value="">Wybierz</option>
+                      {DISTRICTS.map((d) => <option key={d} value={d}>{d}</option>)}
+                    </select>
+                    <Icon name="chevronDown" size={18} />
+                  </span>
+                </label>
               </div>
 
-              <div className="field">
-                <label htmlFor="title">Tytuł ogłoszenia</label>
-                <input
-                  id="title"
-                  type="text"
-                  value={title}
-                  maxLength={TITLE_MAX}
-                  onChange={(e) => setTitle(e.target.value)}
-                  placeholder="np. Miejsce w garażu podziemnym przy Rondzie Mogilskim"
-                  aria-invalid={Boolean(showError('title'))}
-                />
-                <span className="field-counter">{title.length}/{TITLE_MAX}</span>
-                {showError('title') && <p className="field-error">{errors.title}</p>}
-              </div>
-
-              <div className="field">
-                <span className="field-label">Udogodnienia</span>
-                <div className="chips">
-                  {AMENITIES.map((name) => {
-                    const active = amenities.includes(name);
-                    return (
-                      <button
-                        type="button"
-                        key={name}
-                        className={`chip${active ? ' chip-active' : ''}`}
-                        aria-pressed={active}
-                        onClick={() => toggleAmenity(name)}
-                      >
-                        {active && <Icon name="check" size={14} strokeWidth={2.5} />}
-                        {name}
-                      </button>
-                    );
-                  })}
+              <div className="sp-field">
+                <span>Typ miejsca</span>
+                <div className="sp-types" role="radiogroup" aria-label="Typ miejsca">
+                  {SPOT_TYPES.map((t) => (
+                    <label key={t.key} className={`sp-type${draft.type === t.key ? ' sp-type-active' : ''}`}>
+                      <input
+                        type="radio"
+                        name="spot-type"
+                        value={t.key}
+                        checked={draft.type === t.key}
+                        onChange={() => update({ type: t.key })}
+                      />
+                      <span className="sp-type-icon"><Icon name={t.icon} size={20} strokeWidth={2} /></span>
+                      <strong>{t.title}</strong>
+                      <small>{t.text}</small>
+                      <span className="sp-type-check" aria-hidden="true"><Icon name="check" size={12} strokeWidth={3} /></span>
+                    </label>
+                  ))}
                 </div>
               </div>
 
-              <div className="field">
-                <label htmlFor="description">Opis <span className="optional">(opcjonalnie)</span></label>
-                <textarea
-                  id="description"
-                  rows={4}
-                  value={description}
-                  maxLength={DESCRIPTION_MAX}
-                  onChange={(e) => setDescription(e.target.value)}
-                  placeholder="Jak dojechać, jak szerokie jest miejsce, czy jest ograniczenie wysokości…"
-                />
-                <span className="field-counter">{description.length}/{DESCRIPTION_MAX}</span>
-              </div>
-            </section>
-
-            {/* STEP 3 */}
-            <section className="form-step">
-              <div className="form-step-head">
-                <span className="form-step-number">3</span>
-                <div>
-                  <h2>Zdjęcia <span className="optional">(opcjonalnie)</span></h2>
-                  <p>Pokaż wjazd albo samo miejsce. Ułatwisz kierowcy jego znalezienie.</p>
-                </div>
-              </div>
-              <PhotoUpload photos={photos} onChange={setPhotos} />
-              {isAuthenticated && photos.length > 0 && (
-                <p className="field-hint">
-                  Serwer nie obsługuje jeszcze zdjęć, więc ogłoszenie zostanie opublikowane bez nich.
-                </p>
-              )}
-            </section>
-
-            {/* STEP 4 */}
-            <section className="form-step">
-              <div className="form-step-head">
-                <span className="form-step-number">4</span>
-                <div>
-                  <h2>Cena</h2>
-                  <p>Ile kierowca zapłaci za godzinę parkowania.</p>
-                </div>
-              </div>
-
-              <div className="field">
-                <label htmlFor="price">Cena za godzinę</label>
-                <div className="price-input">
+              <div className="sp-grid-2">
+                <label className="sp-field">
+                  <span>Numer stanowiska <em>(opcjonalnie)</em></span>
                   <input
-                    id="price"
                     type="text"
-                    inputMode="decimal"
-                    value={price}
-                    onChange={(e) => setPrice(e.target.value.replace(/[^\d.,]/g, ''))}
-                    placeholder="0"
-                    aria-invalid={Boolean(showError('price'))}
+                    className="sp-mono"
+                    value={draft.spotNumber}
+                    maxLength={12}
+                    onChange={(e) => update({ spotNumber: e.target.value.toUpperCase() })}
+                    placeholder="B-08"
                   />
-                  <span>zł / h</span>
-                </div>
-                <div className="chips">
+                </label>
+                <label className="sp-field">
+                  <span>Sposób otwierania wjazdu</span>
+                  <span className="sp-select">
+                    <select value={draft.access} onChange={(e) => update({ access: e.target.value })}>
+                      {ACCESS_METHODS.map((a) => <option key={a.key} value={a.key}>{a.label}</option>)}
+                    </select>
+                    <Icon name="chevronDown" size={18} />
+                  </span>
+                </label>
+              </div>
+            </section>
+
+            {/* 2. Price & availability */}
+            <section className="sp-card">
+              <StepHead number="2" title="Cena i harmonogram dostępności" text="Ile kosztuje godzina parkowania i kiedy miejsce stoi puste." />
+
+              <div className="sp-price-row">
+                <label className="sp-field sp-price-field">
+                  <span>Stawka za godzinę (PLN)</span>
+                  <span className="sp-suffix">
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      className="sp-mono"
+                      value={draft.price}
+                      onChange={(e) => update({ price: e.target.value.replace(/[^\d.,]/g, '') })}
+                      aria-invalid={Boolean(showError('price'))}
+                    />
+                    <em>zł / h</em>
+                  </span>
+                </label>
+                <div className="sp-presets" role="group" aria-label="Szybki wybór stawki">
                   {PRICE_PRESETS.map((p) => (
                     <button
                       type="button"
                       key={p}
-                      className={`chip${priceValue === p ? ' chip-active' : ''}`}
-                      onClick={() => setPrice(String(p))}
+                      className={`sp-preset${priceValue === p ? ' sp-preset-active' : ''}`}
+                      onClick={() => update({ price: String(p) })}
                     >
                       {p} zł
                     </button>
                   ))}
                 </div>
-                {showError('price') && <p className="field-error">{errors.price}</p>}
               </div>
+              {showError('price') && <p className="field-error">{errors.price}</p>}
+
+              <div className="sp-field">
+                <span>Dni, gdy miejsce jest wolne</span>
+                <div className="sp-days">
+                  {DAYS.map((day, i) => {
+                    const active = draft.days.includes(i);
+                    return (
+                      <button
+                        type="button"
+                        key={day}
+                        className={`sp-day${active ? ' sp-day-active' : ''}`}
+                        aria-pressed={active}
+                        onClick={() => toggleDay(i)}
+                      >
+                        {day}
+                      </button>
+                    );
+                  })}
+                </div>
+                {showError('days') && <p className="field-error">{errors.days}</p>}
+              </div>
+
+              <div className="sp-grid-2">
+                <label className="sp-field">
+                  <span>Dostępne od</span>
+                  <input type="time" value={draft.from} onChange={(e) => update({ from: e.target.value })} />
+                </label>
+                <label className="sp-field">
+                  <span>Dostępne do</span>
+                  <input type="time" value={draft.to} onChange={(e) => update({ to: e.target.value })} />
+                </label>
+              </div>
+              {showError('hours') && <p className="field-error">{errors.hours}</p>}
             </section>
           </div>
 
-          {/* SUMMARY */}
-          <aside className="add-spot-summary">
-            <div className="summary-card">
-              <span className="summary-label">Podgląd ogłoszenia</span>
-              <div className="preview">
-                {photos[0] && <img src={photos[0].url} alt="" className="preview-photo" />}
-                <div className="preview-head">
-                  <h3 className={title.trim() ? '' : 'placeholder'}>
-                    {title.trim() || 'Tytuł Twojego ogłoszenia'}
-                  </h3>
-                  <span className="badge badge-success">Dostępne</span>
-                </div>
-                <p className={`preview-address${address.trim() ? '' : ' placeholder'}`}>
-                  <Icon name="pin" size={15} />
-                  {location?.pending ? 'Szukam adresu…' : address.trim() || 'Adres miejsca'}
-                </p>
-                {amenities.length > 0 && (
-                  <div className="preview-tags">
-                    {amenities.map((a) => <span key={a}>{a}</span>)}
-                  </div>
+          {/* Summary / publish */}
+          <aside className="sp-aside">
+            <div className="sp-card sp-summary">
+              <button
+                type="button"
+                className={`sp-photo${photo ? ' sp-photo-filled' : ''}`}
+                onClick={() => fileRef.current?.click()}
+                aria-label={photo ? 'Zmień zdjęcie stanowiska' : 'Dodaj zdjęcie stanowiska'}
+              >
+                {photo ? (
+                  <>
+                    <img src={photo} alt="Podgląd zdjęcia stanowiska" />
+                    <span className="sp-photo-change"><Icon name="camera" size={16} /> Zmień zdjęcie</span>
+                  </>
+                ) : (
+                  <span className="sp-photo-empty">
+                    <span className="sp-photo-icon"><Icon name="camera" size={24} /></span>
+                    <strong>Dodaj zdjęcie stanowiska</strong>
+                    <small>Opcjonalnie · JPG, PNG lub WebP</small>
+                  </span>
                 )}
-                <div className="preview-price">
-                  <strong>{priceValue > 0 ? `${priceValue.toLocaleString('pl-PL')} zł` : '— zł'}</strong>
-                  <span> / godz.</span>
-                </div>
-              </div>
-
-              {monthlyEstimate != null && (
-                <div className="estimate">
-                  <Icon name="wallet" size={18} />
-                  <p>
-                    Możesz zarobić ok. <strong>{monthlyEstimate.toLocaleString('pl-PL')} zł / mies.</strong>
-                    <span>przy {EST_HOURS_PER_DAY} h dziennie przez {EST_DAYS_PER_MONTH} dni</span>
-                  </p>
+              </button>
+              <input
+                ref={fileRef}
+                type="file"
+                accept="image/*"
+                hidden
+                onChange={(e) => { pickPhoto(e.target.files?.[0]); e.target.value = ''; }}
+              />
+              {(photo || photoError) && (
+                <div className="sp-photo-meta">
+                  <span className={photoError ? 'sp-photo-error' : ''}>
+                    {photoError || 'Widoczne dla kierowców na mapie i w wynikach'}
+                  </span>
+                  {photo && <button type="button" onClick={() => setPhoto(null)}>Usuń</button>}
                 </div>
               )}
 
+              <div className="sp-preview">
+                <span className="sp-label">Podgląd ogłoszenia</span>
+                <h3 className={location ? '' : 'sp-muted'}>{previewTitle}</h3>
+                <p>{previewAddress}</p>
+                <div className="sp-tags">
+                  <span>{spotType.title}</span>
+                  <span>{access.tag}</span>
+                  {draft.spotNumber.trim() && <span className="sp-mono">#{draft.spotNumber.trim()}</span>}
+                </div>
+                <dl className="sp-facts">
+                  <div><dt><Icon name="calendar" size={16} /> Dostępność</dt><dd>{formatDays(draft.days)}</dd></div>
+                  <div><dt><Icon name="clock" size={16} /> Godziny</dt><dd>{timesValid ? `${draft.from}–${draft.to}` : '—'}</dd></div>
+                  <div><dt><Icon name="wallet" size={16} /> Stawka</dt><dd className="sp-mono">{priceValue > 0 ? `${formatMoney(priceValue)} / h` : '—'}</dd></div>
+                </dl>
+              </div>
+
+              <div className="sp-estimate">
+                <span>Szacowany przychód miesięczny</span>
+                <strong>~ {formatMoney(monthlyEstimate)}</strong>
+                <small>przy ok. {Math.round(ASSUMED_OCCUPANCY * 100)}% obłożenia z {freeHoursPerMonth} wolnych godzin</small>
+              </div>
+
               {saveError && <div className="alert alert-error">{saveError}</div>}
 
-              <button type="submit" className="btn btn-primary btn-lg btn-full" disabled={saving}>
-                {saving ? 'Zapisywanie…' : 'Wystaw miejsce'}
-              </button>
-              <p className="summary-footnote">
-                {isAuthenticated
-                  ? 'Ogłoszenie od razu pojawi się na mapie dla wszystkich kierowców.'
-                  : 'Zapis lokalny. Po zalogowaniu ogłoszenia trafią na serwer.'}
-              </p>
-              <p className="summary-footnote">
-                Wystawiając miejsce, akceptujesz <Link to="/regulamin">Regulamin</Link>.
+              <div className="sp-actions">
+                <button type="submit" className="sp-btn sp-btn-primary" disabled={saving}>
+                  <Icon name="upload" size={18} strokeWidth={2.2} />
+                  {saving ? 'Publikowanie…' : 'Opublikuj stanowisko'}
+                </button>
+                <button type="button" className="sp-btn sp-btn-secondary" onClick={cancel}>Anuluj</button>
+              </div>
+              <p className="sp-footnote">
+                Publikując, akceptujesz <Link to="/regulamin">Regulamin</Link>.
               </p>
             </div>
           </aside>
         </form>
-      </div>
+      </main>
     </div>
   );
 }

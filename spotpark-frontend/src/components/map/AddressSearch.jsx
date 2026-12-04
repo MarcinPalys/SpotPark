@@ -70,6 +70,8 @@ export default function AddressSearch({ selectedAddress, onSelect, variant = 'bo
   useImperativeHandle(ref, () => ({ submit }));
 
   const isField = variant === 'field';
+  const isLabeled = variant === 'labeled'; // label above a bordered input (search bar)
+  const hasOwnButton = !isField && !isLabeled;
 
   const handleKeyDown = (e) => {
     if (e.key === 'Enter') {
@@ -91,14 +93,18 @@ export default function AddressSearch({ selectedAddress, onSelect, variant = 'bo
 
   // A <div> rather than a <form>, so the search can live inside other forms.
   return (
-    <div className={`address-search${isField ? ' address-search-field' : ''}`} role="search">
+    <div
+      className={`address-search${isField ? ' address-search-field' : ''}${isLabeled ? ' address-search-labeled' : ''}`}
+      role="search"
+    >
+      {isLabeled && <label htmlFor={inputId} className="address-search-top-label">{label}</label>}
       <div className="address-search-box">
-        <Icon name={isField ? 'pin' : 'search'} size={isField ? 22 : 20} className="address-search-icon" />
+        <Icon name={hasOwnButton ? 'search' : 'pin'} size={isField ? 22 : 20} className="address-search-icon" />
         {isField && <label htmlFor={inputId} className="address-search-label">{label}</label>}
         <input
           id={inputId}
           type="text"
-          placeholder={placeholder ?? (isField ? 'Ulica, osiedle lub miejsce' : 'Wpisz ulicę i numer, np. Floriańska 15')}
+          placeholder={placeholder ?? (hasOwnButton ? 'Wpisz ulicę i numer, np. Floriańska 15' : 'Ulica, dzielnica lub punkt...')}
           value={input}
           onChange={(e) => { setInput(e.target.value); setOpen(true); }}
           onFocus={() => setOpen(true)}
@@ -119,7 +125,7 @@ export default function AddressSearch({ selectedAddress, onSelect, variant = 'bo
             <Icon name="close" size={16} />
           </button>
         )}
-        {!isField && (
+        {hasOwnButton && (
           <button type="button" className="btn btn-primary" aria-label="Szukaj" onClick={submit}>
             <Icon name="arrowRight" size={18} />
           </button>

@@ -1,80 +1,61 @@
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import Icon from './Icon';
-import { plural } from '../utils/plural';
+import { spotAmenities } from '../utils/spotCategories';
 
 /**
- * Horizontal offer card used next to the map on the home page.
- * `reserveQuery` (e.g. "?start=…&end=…") pre-fills the reservation form.
+ * Offer card in the list next to the map.
+ * Clicking it opens the spot page (details + booking) with the chosen date/hours (`reserveQuery`);
+ * hovering highlights the spot's pin on the map (`onHover`).
  */
-export default function SpotListItem({
-  spot, distanceLabel, hours, reserveQuery = '', active, onHover, favorite, onToggleFavorite,
-}) {
-  const price = Number(spot.pricePerHour);
-  const total = hours > 0 ? Math.round(price * hours * 100) / 100 : null;
+export default function SpotListItem({ spot, distanceText, selected, onHover, reserveQuery = '' }) {
+  const navigate = useNavigate();
   const photo = spot.imageUrls?.[0];
+  const feature = spotAmenities(spot)[0];
+  const href = `/parking-spots/${spot.id}${reserveQuery}`;
 
   return (
     <article
-      className={`spot-item${active ? ' spot-item-active' : ''}`}
+      id={`spot-${spot.id}`}
+      className={`spot-card${selected ? ' spot-card-selected' : ''}`}
+      onClick={() => navigate(href)}
+      onKeyDown={(e) => { if (e.key === 'Enter' && e.target === e.currentTarget) navigate(href); }}
       onMouseEnter={() => onHover?.(spot.id)}
       onMouseLeave={() => onHover?.(null)}
+      tabIndex={0}
+      role="link"
+      aria-label={`${spot.title} – zobacz szczegóły i zarezerwuj`}
     >
-      <div className="spot-item-photo">
+      <div className="spot-card-photo">
         {photo ? (
-          <img src={photo} alt={spot.title} loading="lazy" />
+          <img src={photo} alt="" loading="lazy" />
         ) : (
-          <div className="spot-item-placeholder"><Icon name="parking" size={40} strokeWidth={1.5} /></div>
+          <Icon name="parking" size={36} strokeWidth={1.5} />
         )}
-        <button
-          type="button"
-          className={`spot-fav${favorite ? ' spot-fav-on' : ''}`}
-          onClick={() => onToggleFavorite?.(spot.id)}
-          aria-label={favorite ? 'Usuń z ulubionych' : 'Dodaj do ulubionych'}
-          aria-pressed={favorite}
-        >
-          <Icon name="heart" size={18} filled={favorite} />
-        </button>
       </div>
 
-      <div className="spot-item-body">
-        <h3 className="spot-item-title">{spot.title}</h3>
-        <p className="spot-item-address">
-          {spot.address}
-          {distanceLabel && <span className="spot-item-distance"> · {distanceLabel}</span>}
-        </p>
-
-        {spot.averageRating != null ? (
-          <p className="spot-item-rating">
-            <Icon name="star" size={15} filled />
-            <strong>{spot.averageRating.toFixed(1).replace('.', ',')}</strong>
-            <span>({spot.reviewCount} {plural(spot.reviewCount, ['opinia', 'opinie', 'opinii'])})</span>
-          </p>
-        ) : (
-          <p className="spot-item-rating spot-item-new">Nowe miejsce</p>
-        )}
-
-        <ul className="spot-item-features">
-          <li><Icon name="parking" size={16} /> Miejsce prywatne</li>
-          <li><Icon name="shield" size={16} /> {spot.isAvailable ? 'Dostępne dziś' : 'Obecnie niedostępne'}</li>
-          <li><Icon name="calendar" size={16} /> Rezerwacja od zaraz</li>
-        </ul>
-      </div>
-
-      <div className="spot-item-side">
-        <div className="spot-item-price">
-          <strong>{price.toLocaleString('pl-PL')} zł</strong> <span>/ godz.</span>
+      <div className="spot-card-body">
+        <div className="spot-card-top">
+          <div className="spot-card-heading">
+            <h2>{spot.title}</h2>
+            <p>
+              {spot.address}
+              {distanceText && <> • {distanceText}</>}
+            </p>
+          </div>
+          <span className="spot-card-price">{Number(spot.pricePerHour).toLocaleString('pl-PL')} zł/h</span>
         </div>
-        {total != null && (
-          <p className="spot-item-total">
-            Razem {total.toLocaleString('pl-PL')} zł za {hours.toLocaleString('pl-PL')} h
-          </p>
-        )}
-        <Link
-          to={`/parking-spots/${spot.id}${reserveQuery}`}
-          className={`btn btn-primary spot-item-cta${spot.isAvailable ? '' : ' btn-disabled'}`}
-        >
-          Zarezerwuj <Icon name="arrowRight" size={16} />
-        </Link>
+
+        <div className="spot-card-bottom">
+          <div className="spot-card-tags">
+            <span className={`status-badge${spot.isAvailable ? '' : ' status-badge-off'}`}>
+              {spot.isAvailable ? 'Dostępne' : 'Zajęte'}
+            </span>
+            {feature && <span className="spot-card-feature">{feature}</span>}
+          </div>
+          <Link to={href} className="spot-card-link" onClick={(e) => e.stopPropagation()} tabIndex={-1}>
+            Rezerwuj
+          </Link>
+        </div>
       </div>
     </article>
   );

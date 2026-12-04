@@ -1,10 +1,13 @@
 import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 
 export default function LoginPage() {
   const { login } = useAuth();
   const navigate = useNavigate();
+  // Where to go back after logging in (e.g. the booking page that sent us here).
+  const from = useLocation().state?.from;
+  const redirectTo = typeof from === 'string' && from.startsWith('/') ? from : '/';
   const [form, setForm] = useState({ email: '', password: '' });
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
@@ -18,7 +21,7 @@ export default function LoginPage() {
     try {
       const data = await login(form.email, form.password);
       if (data.success) {
-        navigate('/');
+        navigate(redirectTo, { replace: true });
       } else {
         setError(data.message || 'Invalid email or password');
       }

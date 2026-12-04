@@ -27,6 +27,18 @@ export function hoursBetween(start, end) {
   return Math.max(0, (timeToMinutes(end) - timeToMinutes(start)) / 60);
 }
 
+/** True when the local date + time ("YYYY-MM-DD", "HH:MM") is already in the past. */
+export function isInPast(dateStr, time) {
+  return new Date(`${dateStr}T${time}`) < new Date();
+}
+
+/** "dziś" / "jutro" / "20 listopada" — for use inside sentences ("… na dziś"). */
+export function relativeDayText(dateStr) {
+  if (dateStr === toDateInput()) return 'dziś';
+  if (dateStr === toDateInput(new Date(Date.now() + 86400000))) return 'jutro';
+  return formatDayLabel(dateStr);
+}
+
 /** "20 listopada" style label for a YYYY-MM-DD string. */
 export function formatDayLabel(dateStr) {
   const today = toDateInput();

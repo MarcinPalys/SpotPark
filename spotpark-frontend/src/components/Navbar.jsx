@@ -4,12 +4,10 @@ import { useAuth } from '../context/AuthContext';
 import Icon from './Icon';
 import logo from '../assets/logo-header.png';
 
-// Home-page sections reachable from the navbar.
 const TABS = [
-  { to: '/', hash: '', icon: 'search', label: 'Znajdź parking' },
-  { to: '/#udostepnij', hash: '#udostepnij', icon: 'car', label: 'Udostępnij miejsce' },
-  { to: '/#jak-to-dziala', hash: '#jak-to-dziala', icon: 'info', label: 'Jak to działa' },
-  { to: '/regulamin', path: '/regulamin', icon: 'document', label: 'Regulamin' },
+  { to: '/', icon: 'search', label: 'Szukaj miejsca' },
+  { to: '/dashboard', icon: 'user', label: 'Panel właściciela' },
+  { to: '/regulamin', icon: 'document', label: 'Regulamin' },
 ];
 
 export default function Navbar() {
@@ -30,9 +28,7 @@ export default function Navbar() {
     navigate('/');
   };
 
-  const isTabActive = (tab) => (tab.path
-    ? location.pathname === tab.path
-    : location.pathname === '/' && location.hash === tab.hash);
+  const isTabActive = (tab) => location.pathname === tab.to;
 
   return (
     <nav className="navbar">
