@@ -21,14 +21,28 @@ public class SpotParkDbContext : IdentityDbContext<ApplicationUser>
     {
         base.OnModelCreating(modelBuilder);
 
+        // Needed by the EXCLUDE constraints (GiST index over "ParkingSpotId" = and time range &&).
+        modelBuilder.HasPostgresExtension("btree_gist");
+
         modelBuilder.Entity<ParkingSpot>(e =>
         {
             e.Property(p => p.PricePerHour).HasColumnType("decimal(10,2)");
+            e.Property(p => p.Title).HasMaxLength(ParkingSpot.TitleMaxLength);
+            e.Property(p => p.Address).HasMaxLength(ParkingSpot.AddressMaxLength);
+            e.Property(p => p.Description).HasMaxLength(ParkingSpot.DescriptionMaxLength);
+            e.ToTable(t =>
+            {
+                t.HasCheckConstraint("CK_ParkingSpot_Price",
+                    $"\"PricePerHour\" > 0 AND \"PricePerHour\" <= {ParkingSpot.MaxPricePerHour}");
+                t.HasCheckConstraint("CK_ParkingSpot_Coordinates",
+                    "\"Latitude\" BETWEEN -90 AND 90 AND \"Longitude\" BETWEEN -180 AND 180");
+            });
             e.HasOne<ApplicationUser>().WithMany().HasForeignKey(p => p.OwnerId).OnDelete(DeleteBehavior.Restrict);
         });
 
         modelBuilder.Entity<Reservation>(e =>
         {
+            e.ToTable(t => t.HasCheckConstraint("CK_Reservation_Range", "\"EndDate\" > \"StartDate\""));
             e.Property(r => r.TotalCost).HasColumnType("decimal(10,2)");
             e.HasOne<ApplicationUser>().WithMany().HasForeignKey(r => r.DriverId).OnDelete(DeleteBehavior.Restrict);
         });

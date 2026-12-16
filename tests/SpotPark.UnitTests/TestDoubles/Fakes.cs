@@ -10,6 +10,18 @@ public class MutableTimeProvider(DateTime utcNow) : TimeProvider
     public void Advance(TimeSpan by) => UtcNow += by;
 }
 
+/// <summary>Runs the work directly (no database) and records which spots were locked.</summary>
+public class PassThroughSpotLock : IParkingSpotLock
+{
+    public List<int> LockedSpots { get; } = new();
+
+    public Task<T> RunExclusiveAsync<T>(int parkingSpotId, Func<Task<T>> work)
+    {
+        LockedSpots.Add(parkingSpotId);
+        return work();
+    }
+}
+
 public class CapturingEmailSender : IEmailSender
 {
     public List<(string To, string Subject, string Body)> Sent { get; } = new();

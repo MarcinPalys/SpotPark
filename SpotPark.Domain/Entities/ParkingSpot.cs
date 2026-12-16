@@ -2,6 +2,12 @@ namespace SpotPark.Domain.Entities;
 
 public class ParkingSpot
 {
+    // Limits shared by API validation and database constraints.
+    public const int TitleMaxLength = 100;
+    public const int AddressMaxLength = 200;
+    public const int DescriptionMaxLength = 2000;
+    public const decimal MaxPricePerHour = 1000m;
+
     public int Id { get; set; }
     public string Title { get; set; } = string.Empty;
     public string Description { get; set; } = string.Empty;

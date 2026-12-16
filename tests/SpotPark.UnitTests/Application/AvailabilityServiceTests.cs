@@ -1,4 +1,4 @@
-using SpotPark.Application.Common;
+﻿using SpotPark.Application.Common;
 using SpotPark.Application.DTOs.Availability;
 using SpotPark.Application.Services;
 using SpotPark.Domain.Entities;
@@ -17,7 +17,7 @@ public class AvailabilityServiceTests
 
     public AvailabilityServiceTests()
     {
-        _service = new AvailabilityService(_store.Availability, _store.Spots, _store.Reservations, _clock);
+        _service = new AvailabilityService(_store.Availability, _store.Spots, _store.Reservations, _clock, new PassThroughSpotLock());
         _spot = _store.AddSpot("owner");
     }
 

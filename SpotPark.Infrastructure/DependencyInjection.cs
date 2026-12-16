@@ -21,9 +21,13 @@ public static class DependencyInjection
 {
     public static IServiceCollection AddInfrastructure(this IServiceCollection services, IConfiguration configuration)
     {
-        // Database
-        services.AddDbContext<SpotParkDbContext>(options =>
-            options.UseNpgsql(configuration.GetConnectionString("DefaultConnection")));
+        // Database — the connection string (with password) is a secret: user-secrets locally, environment in production.
+        var connectionString = configuration.GetConnectionString("DefaultConnection");
+        if (string.IsNullOrWhiteSpace(connectionString))
+            throw new InvalidOperationException(
+                "ConnectionStrings:DefaultConnection is not set. Run: dotnet user-secrets set " +
+                "\"ConnectionStrings:DefaultConnection\" \"Host=localhost;Port=5432;Database=mydb;Username=...;Password=...\" --project SpotPark");
+        services.AddDbContext<SpotParkDbContext>(options => options.UseNpgsql(connectionString));
 
         // Identity
         services.AddIdentity<ApplicationUser, IdentityRole>(options =>
@@ -63,8 +67,11 @@ public static class DependencyInjection
         }
 
         // JWT Authentication
-        var jwtSecret = configuration["JwtSettings:SecretKey"]
-            ?? throw new InvalidOperationException("JWT secret key is not configured");
+        var jwtSecret = configuration["JwtSettings:SecretKey"];
+        if (string.IsNullOrWhiteSpace(jwtSecret) || jwtSecret.Length < 32)
+            throw new InvalidOperationException(
+                "JwtSettings:SecretKey is missing or shorter than 32 characters. Run: dotnet user-secrets set " +
+                "\"JwtSettings:SecretKey\" \"<random 32+ characters>\" --project SpotPark");
 
         services.AddAuthentication(options =>
         {
@@ -92,6 +99,7 @@ public static class DependencyInjection
         services.AddScoped<IReservationRepository, ReservationRepository>();
         services.AddScoped<IParkingSpotAvailabilityRepository, ParkingSpotAvailabilityRepository>();
         services.AddScoped<IPaymentRepository, PaymentRepository>();
+        services.AddScoped<IParkingSpotLock, ParkingSpotLock>();
 
         // Payments
         services.Configure<PaymentOptions>(configuration.GetSection(PaymentOptions.SectionName));

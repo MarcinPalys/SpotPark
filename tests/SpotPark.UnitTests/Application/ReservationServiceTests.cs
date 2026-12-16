@@ -1,4 +1,4 @@
-using Microsoft.Extensions.Options;
+﻿using Microsoft.Extensions.Options;
 using SpotPark.Application.Common;
 using SpotPark.Application.DTOs.Reservations;
 using SpotPark.Application.Services;
@@ -19,7 +19,7 @@ public class ReservationServiceTests
     public ReservationServiceTests()
     {
         _service = new ReservationService(_store.Reservations, _store.Spots, _store.Availability, _clock,
-            Options.Create(new PaymentOptions { PaymentDeadlineMinutes = 15 }));
+            Options.Create(new PaymentOptions { PaymentDeadlineMinutes = 15 }), new PassThroughSpotLock());
         _spot = _store.AddSpot("owner", pricePerHour: 8m);
         _store.AddWindow(_spot.Id, T(2, 8), T(2, 12));
         _store.AddWindow(_spot.Id, T(2, 12), T(2, 20));

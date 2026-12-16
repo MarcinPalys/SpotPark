@@ -1,6 +1,7 @@
 using SpotPark.Application.Common;
 using SpotPark.Application.DTOs.ParkingSpots;
 using SpotPark.Application.Interfaces;
+using SpotPark.Application.Validation;
 using SpotPark.Domain.Entities;
 using SpotPark.Domain.Interfaces.Repositories;
 using SpotPark.Domain.Services;
@@ -28,13 +29,18 @@ public class ParkingSpotService : IParkingSpotService
         return spot == null ? null : MapToResponse(spot);
     }
 
-    public async Task<ParkingSpotResponse> CreateAsync(string ownerId, CreateParkingSpotRequest request)
+    public async Task<ServiceResult<ParkingSpotResponse>> CreateAsync(string ownerId, CreateParkingSpotRequest request)
     {
+        var errors = ParkingSpotValidator.Validate(request.Title, request.Description, request.Address,
+            request.PricePerHour, request.Latitude, request.Longitude);
+        if (errors.Count > 0)
+            return ServiceResult<ParkingSpotResponse>.Invalid(errors);
+
         var spot = new ParkingSpot
         {
-            Title = request.Title,
-            Description = request.Description,
-            Address = request.Address,
+            Title = request.Title.Trim(),
+            Description = request.Description?.Trim() ?? string.Empty,
+            Address = request.Address.Trim(),
             Latitude = request.Latitude,
             Longitude = request.Longitude,
             PricePerHour = request.PricePerHour,
@@ -44,24 +50,29 @@ public class ParkingSpotService : IParkingSpotService
         await _repository.AddAsync(spot);
         await _repository.SaveChangesAsync();
 
-        return MapToResponse(spot);
+        return ServiceResult<ParkingSpotResponse>.Ok(MapToResponse(spot));
     }
 
-    public async Task<ParkingSpotResponse?> UpdateAsync(int id, string ownerId, UpdateParkingSpotRequest request)
+    public async Task<ServiceResult<ParkingSpotResponse>> UpdateAsync(int id, string ownerId, UpdateParkingSpotRequest request)
     {
         var spot = await _repository.GetByIdAsync(id);
-        if (spot == null || spot.OwnerId != ownerId) return null;
+        if (spot == null || spot.OwnerId != ownerId)
+            return ServiceResult<ParkingSpotResponse>.NotFound("Parking spot not found");
 
-        spot.Title = request.Title;
-        spot.Description = request.Description;
-        spot.Address = request.Address;
+        var errors = ParkingSpotValidator.Validate(request.Title, request.Description, request.Address, request.PricePerHour);
+        if (errors.Count > 0)
+            return ServiceResult<ParkingSpotResponse>.Invalid(errors);
+
+        spot.Title = request.Title.Trim();
+        spot.Description = request.Description?.Trim() ?? string.Empty;
+        spot.Address = request.Address.Trim();
         spot.PricePerHour = request.PricePerHour;
         spot.IsAvailable = request.IsAvailable;
 
         _repository.Update(spot);
         await _repository.SaveChangesAsync();
 
-        return MapToResponse(spot);
+        return ServiceResult<ParkingSpotResponse>.Ok(MapToResponse(spot));
     }
 
     public async Task<bool> DeleteAsync(int id, string ownerId)

@@ -20,6 +20,7 @@ namespace SpotPark.Infrastructure.Migrations
                 .HasAnnotation("ProductVersion", "9.0.5")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
+            NpgsqlModelBuilderExtensions.HasPostgresExtension(modelBuilder, "btree_gist");
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
             modelBuilder.Entity("Microsoft.AspNetCore.Identity.IdentityRole", b =>
@@ -164,14 +165,16 @@ namespace SpotPark.Infrastructure.Migrations
 
                     b.Property<string>("Address")
                         .IsRequired()
-                        .HasColumnType("text");
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
 
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
                     b.Property<string>("Description")
                         .IsRequired()
-                        .HasColumnType("text");
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)");
 
                     b.Property<bool>("IsAvailable")
                         .HasColumnType("boolean");
@@ -191,13 +194,19 @@ namespace SpotPark.Infrastructure.Migrations
 
                     b.Property<string>("Title")
                         .IsRequired()
-                        .HasColumnType("text");
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
 
                     b.HasKey("Id");
 
                     b.HasIndex("OwnerId");
 
-                    b.ToTable("ParkingSpots");
+                    b.ToTable("ParkingSpots", t =>
+                        {
+                            t.HasCheckConstraint("CK_ParkingSpot_Coordinates", "\"Latitude\" BETWEEN -90 AND 90 AND \"Longitude\" BETWEEN -180 AND 180");
+
+                            t.HasCheckConstraint("CK_ParkingSpot_Price", "\"PricePerHour\" > 0 AND \"PricePerHour\" <= 1000");
+                        });
                 });
 
             modelBuilder.Entity("SpotPark.Domain.Entities.ParkingSpotAvailability", b =>
@@ -341,7 +350,10 @@ namespace SpotPark.Infrastructure.Migrations
 
                     b.HasIndex("ParkingSpotId");
 
-                    b.ToTable("Reservations");
+                    b.ToTable("Reservations", t =>
+                        {
+                            t.HasCheckConstraint("CK_Reservation_Range", "\"EndDate\" > \"StartDate\"");
+                        });
                 });
 
             modelBuilder.Entity("SpotPark.Domain.Entities.Review", b =>

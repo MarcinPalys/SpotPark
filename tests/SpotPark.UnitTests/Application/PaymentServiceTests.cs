@@ -1,4 +1,4 @@
-using Microsoft.Extensions.Options;
+﻿using Microsoft.Extensions.Options;
 using SpotPark.Application.Common;
 using SpotPark.Application.DTOs.Reservations;
 using SpotPark.Application.Interfaces;
@@ -32,7 +32,7 @@ public class PaymentServiceTests
     {
         _gateway = new MockPaymentGateway(_options);
         _payments = new PaymentService(_store.Payments, _store.Reservations, _gateway, _identity, _options, _clock);
-        _reservations = new ReservationService(_store.Reservations, _store.Spots, _store.Availability, _clock, _options);
+        _reservations = new ReservationService(_store.Reservations, _store.Spots, _store.Availability, _clock, _options, new PassThroughSpotLock());
         _spot = _store.AddSpot("owner", pricePerHour: 10m);
         _store.AddWindow(_spot.Id, T(2, 8), T(2, 20));
         _driverId = _identity.Seed("driver@test.pl", "Haslo123", true, Roles.Driver);

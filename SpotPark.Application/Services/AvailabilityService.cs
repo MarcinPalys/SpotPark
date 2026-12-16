@@ -2,6 +2,7 @@ using SpotPark.Application.Common;
 using SpotPark.Application.DTOs.Availability;
 using SpotPark.Application.Interfaces;
 using SpotPark.Domain.Entities;
+using SpotPark.Domain.Exceptions;
 using SpotPark.Domain.Interfaces.Repositories;
 using SpotPark.Domain.Services;
 
@@ -17,17 +18,20 @@ public class AvailabilityService : IAvailabilityService
     private readonly IParkingSpotRepository _parkingSpotRepository;
     private readonly IReservationRepository _reservationRepository;
     private readonly TimeProvider _timeProvider;
+    private readonly IParkingSpotLock _spotLock;
 
     public AvailabilityService(
         IParkingSpotAvailabilityRepository availabilityRepository,
         IParkingSpotRepository parkingSpotRepository,
         IReservationRepository reservationRepository,
-        TimeProvider timeProvider)
+        TimeProvider timeProvider,
+        IParkingSpotLock spotLock)
     {
         _availabilityRepository = availabilityRepository;
         _parkingSpotRepository = parkingSpotRepository;
         _reservationRepository = reservationRepository;
         _timeProvider = timeProvider;
+        _spotLock = spotLock;
     }
 
     private DateTime UtcNow => _timeProvider.GetUtcNow().UtcDateTime;
@@ -89,6 +93,11 @@ public class AvailabilityService : IAvailabilityService
         if (end - start > MaxWindowLength)
             return ServiceResult<AvailabilityResponse>.Invalid($"Availability window cannot be longer than {MaxWindowLength.TotalDays} days");
 
+        return await _spotLock.RunExclusiveAsync(parkingSpotId, () => AddLockedAsync(parkingSpotId, ownerId, start, end));
+    }
+
+    private async Task<ServiceResult<AvailabilityResponse>> AddLockedAsync(int parkingSpotId, string ownerId, DateTime start, DateTime end)
+    {
         var spot = await _parkingSpotRepository.GetByIdAsync(parkingSpotId);
         if (spot == null || spot.OwnerId != ownerId)
             return ServiceResult<AvailabilityResponse>.NotFound("Parking spot not found");
@@ -104,12 +113,23 @@ public class AvailabilityService : IAvailabilityService
         };
 
         await _availabilityRepository.AddAsync(window);
-        await _availabilityRepository.SaveChangesAsync();
+        try
+        {
+            await _availabilityRepository.SaveChangesAsync();
+        }
+        catch (OverlapConflictException)
+        {
+            return ServiceResult<AvailabilityResponse>.Conflict("Availability window overlaps an existing one");
+        }
 
         return ServiceResult<AvailabilityResponse>.Ok(MapToResponse(window));
     }
 
-    public async Task<ServiceResult<bool>> DeleteAsync(int parkingSpotId, int availabilityId, string ownerId)
+    public Task<ServiceResult<bool>> DeleteAsync(int parkingSpotId, int availabilityId, string ownerId) =>
+        // Under the spot lock, so a booking cannot slip into the window while it is being removed.
+        _spotLock.RunExclusiveAsync(parkingSpotId, () => DeleteLockedAsync(parkingSpotId, availabilityId, ownerId));
+
+    private async Task<ServiceResult<bool>> DeleteLockedAsync(int parkingSpotId, int availabilityId, string ownerId)
     {
         var spot = await _parkingSpotRepository.GetByIdAsync(parkingSpotId);
         if (spot == null || spot.OwnerId != ownerId)

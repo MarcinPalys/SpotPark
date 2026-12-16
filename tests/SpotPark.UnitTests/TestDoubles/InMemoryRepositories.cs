@@ -9,7 +9,7 @@ public class InMemoryStore
 {
     public InMemoryStore()
     {
-        Spots = new InMemoryParkingSpotRepository(this);
+        Spots = new InMemoryParkingSpotRepository();
         Availability = new InMemoryAvailabilityRepository();
         Reservations = new InMemoryReservationRepository(this);
         Payments = new InMemoryPaymentRepository(this);
@@ -54,10 +54,23 @@ public class InMemoryRepository<T> : IRepository<T> where T : class
 
     public void Update(T entity) { }
     public void Delete(T entity) => Items.Remove(entity);
-    public Task SaveChangesAsync() => Task.CompletedTask;
+
+    /// <summary>When set, the next save throws it (e.g. a database constraint violation) and rolls back the last add.</summary>
+    public Exception? FailNextSave { get; set; }
+
+    public Task SaveChangesAsync()
+    {
+        if (FailNextSave is { } ex)
+        {
+            FailNextSave = null;
+            Items.RemoveAt(Items.Count - 1);
+            throw ex;
+        }
+        return Task.CompletedTask;
+    }
 }
 
-public class InMemoryParkingSpotRepository(InMemoryStore store) : InMemoryRepository<ParkingSpot>, IParkingSpotRepository
+public class InMemoryParkingSpotRepository : InMemoryRepository<ParkingSpot>, IParkingSpotRepository
 {
     public Task<IEnumerable<ParkingSpot>> GetAllWithDetailsAsync() => GetAllAsync();
     public Task<ParkingSpot?> GetByIdWithDetailsAsync(int id) => GetByIdAsync(id);

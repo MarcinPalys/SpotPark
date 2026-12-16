@@ -69,17 +69,23 @@ public class ParkingSpotController : ControllerBase
     public async Task<ActionResult<ParkingSpotResponse>> Create([FromBody] CreateParkingSpotRequest request)
     {
         var userId = User.FindFirst(ClaimTypes.NameIdentifier)!.Value;
-        var spot = await _service.CreateAsync(userId, request);
-        return CreatedAtAction(nameof(GetById), new { id = spot.Id }, spot);
+        var result = await _service.CreateAsync(userId, request);
+        return result.Success
+            ? CreatedAtAction(nameof(GetById), new { id = result.Value!.Id }, result.Value)
+            : BadRequest(new { error = result.Error, errors = result.Errors });
     }
 
+    /// <summary>400 with { error, errors[] } for invalid data, 404 when the spot is not yours.</summary>
     [HttpPut("{id}")]
     [Authorize(Roles = Roles.Owner)]
     public async Task<ActionResult<ParkingSpotResponse>> Update(int id, [FromBody] UpdateParkingSpotRequest request)
     {
         var userId = User.FindFirst(ClaimTypes.NameIdentifier)!.Value;
-        var spot = await _service.UpdateAsync(id, userId, request);
-        return spot == null ? NotFound() : Ok(spot);
+        var result = await _service.UpdateAsync(id, userId, request);
+        if (result.Success) return Ok(result.Value);
+        return result.ErrorType == ServiceErrorType.NotFound
+            ? NotFound()
+            : BadRequest(new { error = result.Error, errors = result.Errors });
     }
 
     [HttpDelete("{id}")]

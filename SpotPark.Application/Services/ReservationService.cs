@@ -1,9 +1,10 @@
-using Microsoft.Extensions.Options;
+﻿using Microsoft.Extensions.Options;
 using SpotPark.Application.Common;
 using SpotPark.Application.DTOs.Reservations;
 using SpotPark.Application.Interfaces;
 using SpotPark.Domain.Entities;
 using SpotPark.Domain.Enums;
+using SpotPark.Domain.Exceptions;
 using SpotPark.Domain.Interfaces.Repositories;
 using SpotPark.Domain.Services;
 
@@ -16,19 +17,22 @@ public class ReservationService : IReservationService
     private readonly IParkingSpotAvailabilityRepository _availabilityRepository;
     private readonly TimeProvider _timeProvider;
     private readonly PaymentOptions _paymentOptions;
+    private readonly IParkingSpotLock _spotLock;
 
     public ReservationService(
         IReservationRepository reservationRepository,
         IParkingSpotRepository parkingSpotRepository,
         IParkingSpotAvailabilityRepository availabilityRepository,
         TimeProvider timeProvider,
-        IOptions<PaymentOptions> paymentOptions)
+        IOptions<PaymentOptions> paymentOptions,
+        IParkingSpotLock spotLock)
     {
         _reservationRepository = reservationRepository;
         _parkingSpotRepository = parkingSpotRepository;
         _availabilityRepository = availabilityRepository;
         _timeProvider = timeProvider;
         _paymentOptions = paymentOptions.Value;
+        _spotLock = spotLock;
     }
 
     public async Task<IEnumerable<ReservationResponse>> GetUserReservationsAsync(string userId)
@@ -55,17 +59,25 @@ public class ReservationService : IReservationService
         if (start < _timeProvider.GetUtcNow().UtcDateTime)
             return (null, "Start date cannot be in the past");
 
-        var spot = await _parkingSpotRepository.GetByIdAsync(request.ParkingSpotId);
+        // Check-then-insert for one spot runs under the spot lock, so parallel requests cannot both pass the check.
+        return await _spotLock.RunExclusiveAsync(request.ParkingSpotId,
+            () => CreateLockedAsync(driverId, request.ParkingSpotId, start, end));
+    }
+
+    private async Task<(ReservationResponse? Reservation, string? Error)> CreateLockedAsync(
+        string driverId, int parkingSpotId, DateTime start, DateTime end)
+    {
+        var spot = await _parkingSpotRepository.GetByIdAsync(parkingSpotId);
         if (spot == null) return (null, "Parking spot not found");
         if (!spot.IsAvailable) return (null, "Parking spot is not available");
         if (spot.OwnerId == driverId) return (null, "You cannot reserve your own parking spot");
 
         // The whole reservation must fall inside the owner's availability windows.
-        var windows = await _availabilityRepository.GetBySpotAsync(request.ParkingSpotId, start, end);
+        var windows = await _availabilityRepository.GetBySpotAsync(parkingSpotId, start, end);
         if (!TimeRangeCalculator.Covers(windows.Select(w => (w.StartDate, w.EndDate)), start, end))
             return (null, "Parking spot is not offered by the owner for the selected time");
 
-        var conflicts = await _reservationRepository.GetActiveOverlappingAsync(request.ParkingSpotId, start, end);
+        var conflicts = await _reservationRepository.GetActiveOverlappingAsync(parkingSpotId, start, end);
         if (conflicts.Any())
             return (null, "Parking spot is already reserved for the selected dates");
 
@@ -75,7 +87,7 @@ public class ReservationService : IReservationService
         var reservation = new Reservation
         {
             DriverId = driverId,
-            ParkingSpotId = request.ParkingSpotId,
+            ParkingSpotId = parkingSpotId,
             StartDate = start,
             EndDate = end,
             TotalCost = totalCost,
@@ -85,7 +97,15 @@ public class ReservationService : IReservationService
         };
 
         await _reservationRepository.AddAsync(reservation);
-        await _reservationRepository.SaveChangesAsync();
+        try
+        {
+            await _reservationRepository.SaveChangesAsync();
+        }
+        catch (OverlapConflictException)
+        {
+            // Last line of defence: the database EXCLUDE constraint found an overlapping booking.
+            return (null, "Parking spot is already reserved for the selected dates");
+        }
 
         reservation.ParkingSpot = spot;
         return (MapToResponse(reservation), null);
