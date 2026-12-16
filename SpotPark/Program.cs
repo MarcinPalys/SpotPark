@@ -45,3 +45,6 @@ app.UseAuthorization();
 app.MapControllers();
 
 app.Run();
+
+// Lets integration tests start the API in memory (WebApplicationFactory<Program>).
+public partial class Program;
