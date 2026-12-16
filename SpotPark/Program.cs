@@ -1,6 +1,7 @@
 using SpotPark.Application;
 using SpotPark.BackgroundServices;
 using SpotPark.Infrastructure;
+using SpotPark.Infrastructure.Identity;
 using SpotPark.Middleware;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -22,6 +23,16 @@ builder.Services.AddInfrastructure(builder.Configuration);
 builder.Services.AddHostedService<UnpaidReservationCleanupService>();
 
 var app = builder.Build();
+
+// Roles + upgrade of accounts created before roles existed. A database outage must not stop the API.
+try
+{
+    await IdentitySeeder.SeedAsync(app.Services);
+}
+catch (Exception ex)
+{
+    app.Logger.LogWarning(ex, "Identity seeding failed; roles will be created on the next start");
+}
 
 if (app.Environment.IsDevelopment())
     app.MapOpenApi();

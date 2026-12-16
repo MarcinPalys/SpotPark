@@ -2,6 +2,39 @@
 # Paste a JWT from POST /api/auth/login here
 @token =
 
+### Register (accountType: Driver or Owner). With Auth:RequireConfirmedEmail the link is printed in the server log.
+POST {{SpotPark_HostAddress}}/api/auth/register
+Content-Type: application/json
+
+{
+  "email": "anna@example.com",
+  "password": "Haslo123",
+  "firstName": "Anna",
+  "lastName": "Kowalska",
+  "accountType": "Owner"
+}
+
+### Login (403 until the e-mail is confirmed)
+POST {{SpotPark_HostAddress}}/api/auth/login
+Content-Type: application/json
+
+{
+  "email": "anna@example.com",
+  "password": "Haslo123"
+}
+
+### Send the confirmation link again
+POST {{SpotPark_HostAddress}}/api/auth/resend-confirmation
+Content-Type: application/json
+
+{
+  "email": "anna@example.com"
+}
+
+### Upgrade the logged-in account to Owner (returns a new token)
+POST {{SpotPark_HostAddress}}/api/auth/become-owner
+Authorization: Bearer {{token}}
+
 ### Availability windows of a spot
 GET {{SpotPark_HostAddress}}/api/parking-spots/1/availability
 Accept: application/json

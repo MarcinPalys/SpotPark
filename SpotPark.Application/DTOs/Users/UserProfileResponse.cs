@@ -8,4 +8,6 @@ public class UserProfileResponse
     public string LastName { get; set; } = string.Empty;
     public string? ProfileImageUrl { get; set; }
     public DateTime CreatedAt { get; set; }
+    public bool EmailConfirmed { get; set; }
+    public IEnumerable<string> Roles { get; set; } = [];
 }

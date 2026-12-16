@@ -19,12 +19,14 @@ public class UserService : IUserService
 
         return new UserProfileResponse
         {
-            Id = user.Value.Id,
-            Email = user.Value.Email,
-            FirstName = user.Value.FirstName,
-            LastName = user.Value.LastName,
-            ProfileImageUrl = user.Value.ProfileImageUrl,
-            CreatedAt = user.Value.CreatedAt
+            Id = user.Id,
+            Email = user.Email,
+            FirstName = user.FirstName,
+            LastName = user.LastName,
+            ProfileImageUrl = user.ProfileImageUrl,
+            CreatedAt = user.CreatedAt,
+            EmailConfirmed = user.EmailConfirmed,
+            Roles = user.Roles
         };
     }
 

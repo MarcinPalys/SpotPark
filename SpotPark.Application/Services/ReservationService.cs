@@ -58,6 +58,7 @@ public class ReservationService : IReservationService
         var spot = await _parkingSpotRepository.GetByIdAsync(request.ParkingSpotId);
         if (spot == null) return (null, "Parking spot not found");
         if (!spot.IsAvailable) return (null, "Parking spot is not available");
+        if (spot.OwnerId == driverId) return (null, "You cannot reserve your own parking spot");
 
         // The whole reservation must fall inside the owner's availability windows.
         var windows = await _availabilityRepository.GetBySpotAsync(request.ParkingSpotId, start, end);

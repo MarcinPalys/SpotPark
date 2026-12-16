@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using SpotPark.Application.Common;
 using SpotPark.Application.DTOs.ParkingSpots;
 using SpotPark.Application.Interfaces;
 
@@ -55,7 +56,7 @@ public class ParkingSpotController : ControllerBase
     }
 
     [HttpGet("my")]
-    [Authorize]
+    [Authorize(Roles = Roles.Owner)]
     public async Task<ActionResult<IEnumerable<ParkingSpotResponse>>> GetMySpots()
     {
         var userId = User.FindFirst(ClaimTypes.NameIdentifier)!.Value;
@@ -64,7 +65,7 @@ public class ParkingSpotController : ControllerBase
     }
 
     [HttpPost]
-    [Authorize]
+    [Authorize(Roles = Roles.Owner)]
     public async Task<ActionResult<ParkingSpotResponse>> Create([FromBody] CreateParkingSpotRequest request)
     {
         var userId = User.FindFirst(ClaimTypes.NameIdentifier)!.Value;
@@ -73,7 +74,7 @@ public class ParkingSpotController : ControllerBase
     }
 
     [HttpPut("{id}")]
-    [Authorize]
+    [Authorize(Roles = Roles.Owner)]
     public async Task<ActionResult<ParkingSpotResponse>> Update(int id, [FromBody] UpdateParkingSpotRequest request)
     {
         var userId = User.FindFirst(ClaimTypes.NameIdentifier)!.Value;
@@ -82,7 +83,7 @@ public class ParkingSpotController : ControllerBase
     }
 
     [HttpDelete("{id}")]
-    [Authorize]
+    [Authorize(Roles = Roles.Owner)]
     public async Task<IActionResult> Delete(int id)
     {
         var userId = User.FindFirst(ClaimTypes.NameIdentifier)!.Value;

@@ -7,6 +7,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.IdentityModel.Tokens;
 using SpotPark.Application.Common;
 using SpotPark.Application.Interfaces;
+using SpotPark.Infrastructure.Email;
 using SpotPark.Infrastructure.Payments;
 using SpotPark.Domain.Interfaces.Repositories;
 using SpotPark.Infrastructure.Identity;
@@ -25,9 +26,41 @@ public static class DependencyInjection
             options.UseNpgsql(configuration.GetConnectionString("DefaultConnection")));
 
         // Identity
-        services.AddIdentity<ApplicationUser, IdentityRole>()
+        services.AddIdentity<ApplicationUser, IdentityRole>(options =>
+            {
+                options.User.RequireUniqueEmail = true;
+                options.Password.RequiredLength = 8;
+                options.Password.RequireDigit = true;
+                options.Password.RequireLowercase = true;
+                options.Password.RequireUppercase = true;
+                options.Password.RequireNonAlphanumeric = false;
+                options.Password.RequiredUniqueChars = 1;
+            })
             .AddEntityFrameworkStores<SpotParkDbContext>()
+            .AddErrorDescriber<PolishIdentityErrorDescriber>()
             .AddDefaultTokenProviders();
+
+        // Confirmation links stay valid for 2 days.
+        services.Configure<DataProtectionTokenProviderOptions>(o => o.TokenLifespan = TimeSpan.FromDays(2));
+
+        // E-mail
+        services.Configure<AuthOptions>(configuration.GetSection(AuthOptions.SectionName));
+        services.Configure<EmailOptions>(configuration.GetSection(EmailOptions.SectionName));
+        var emailProvider = configuration[$"{EmailOptions.SectionName}:Provider"] ?? "Log";
+        if (emailProvider.Equals("Smtp", StringComparison.OrdinalIgnoreCase))
+        {
+            if (string.IsNullOrWhiteSpace(configuration[$"{EmailOptions.SectionName}:Smtp:Host"]))
+                throw new InvalidOperationException("Email:Provider is Smtp but Email:Smtp:Host is missing");
+            services.AddScoped<IEmailSender, SmtpEmailSender>();
+        }
+        else if (emailProvider.Equals("Log", StringComparison.OrdinalIgnoreCase))
+        {
+            services.AddScoped<IEmailSender, LogEmailSender>();
+        }
+        else
+        {
+            throw new InvalidOperationException($"Unknown e-mail provider '{emailProvider}' (use Log or Smtp)");
+        }
 
         // JWT Authentication
         var jwtSecret = configuration["JwtSettings:SecretKey"]
@@ -35,8 +68,11 @@ public static class DependencyInjection
 
         services.AddAuthentication(options =>
         {
+            // AddIdentity makes its cookie the default; this API uses only JWT (incl. 403 for missing roles).
+            options.DefaultScheme = JwtBearerDefaults.AuthenticationScheme;
             options.DefaultAuthenticateScheme = JwtBearerDefaults.AuthenticationScheme;
             options.DefaultChallengeScheme = JwtBearerDefaults.AuthenticationScheme;
+            options.DefaultForbidScheme = JwtBearerDefaults.AuthenticationScheme;
         })
         .AddJwtBearer(options =>
         {

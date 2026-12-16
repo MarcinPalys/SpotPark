@@ -37,7 +37,7 @@ public class AvailabilityController : ControllerBase
     }
 
     [HttpPost]
-    [Authorize]
+    [Authorize(Roles = Roles.Owner)]
     public async Task<ActionResult<AvailabilityResponse>> Add(int parkingSpotId, [FromBody] CreateAvailabilityRequest request)
     {
         var userId = User.FindFirst(ClaimTypes.NameIdentifier)!.Value;
@@ -48,7 +48,7 @@ public class AvailabilityController : ControllerBase
     }
 
     [HttpDelete("{availabilityId:int}")]
-    [Authorize]
+    [Authorize(Roles = Roles.Owner)]
     public async Task<IActionResult> Delete(int parkingSpotId, int availabilityId)
     {
         var userId = User.FindFirst(ClaimTypes.NameIdentifier)!.Value;
