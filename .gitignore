@@ -1,1 +1,21 @@
+# .NET build output
+[Bb]in/
+[Oo]bj/
 .bin
+
+# Visual Studio / Rider / VS Code local state
+.vs/
+.idea/
+*.user
+*.suo
+
+# Test results and coverage
+TestResults/
+coverage*.xml
+
+# Git Bash crash dumps
+*.stackdump
+
+# Local secrets (use `dotnet user-secrets` for development)
+appsettings.*.local.json
+.env.local
