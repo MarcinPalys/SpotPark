@@ -1,50 +1,40 @@
 import api from './api';
-import { localSpotStore } from './localSpotStore';
 
 export const parkingSpotService = {
-  /** API spots merged with spots saved locally in this browser. */
   getAll: async () => {
-    const local = localSpotStore.getAll();
-    try {
-      const res = await api.get('/parking-spots');
-      return [...local, ...res.data];
-    } catch (err) {
-      if (local.length) return local; // backend offline — still show local spots
-      throw err;
-    }
+    const res = await api.get('/parking-spots');
+    return res.data;
   },
   getById: async (id) => {
-    if (localSpotStore.isLocalId(id)) {
-      const spot = localSpotStore.getById(id);
-      if (!spot) throw new Error('Local spot not found');
-      return spot;
-    }
     const res = await api.get(`/parking-spots/${id}`);
     return res.data;
   },
-  search: async (lat, lng, radius = 5) => {
-    const res = await api.get('/parking-spots/search', { params: { lat, lng, radius } });
+  /**
+   * Spots that can be booked for the whole start–end period (ISO dates).
+   * lat/lng/radius are optional, but lat and lng must be given together.
+   */
+  getAvailable: async ({ start, end, lat, lng, radius }) => {
+    const params = { start, end };
+    if (lat != null && lng != null) Object.assign(params, { lat, lng, radius });
+    const res = await api.get('/parking-spots/available', { params });
     return res.data;
   },
+  /** Owner only (403 otherwise). */
   getMy: async () => {
     const res = await api.get('/parking-spots/my');
     return res.data;
   },
+  /** Owner only. 400 with { error, errors[] } for invalid data. */
   create: async (data) => {
     const res = await api.post('/parking-spots', data);
     return res.data;
   },
-  /** Saves the spot in this browser only (used when the user is not logged in). */
-  createLocal: (data) => localSpotStore.create(data),
+  /** Owner of the spot only. Body: title, description, address, pricePerHour, isAvailable. */
   update: async (id, data) => {
     const res = await api.put(`/parking-spots/${id}`, data);
     return res.data;
   },
   remove: async (id) => {
-    if (localSpotStore.isLocalId(id)) {
-      localSpotStore.remove(id);
-      return;
-    }
     await api.delete(`/parking-spots/${id}`);
   },
 };

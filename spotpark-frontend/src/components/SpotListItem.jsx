@@ -1,6 +1,7 @@
 import { Link, useNavigate } from 'react-router-dom';
 import Icon from './Icon';
 import { spotAmenities } from '../utils/spotCategories';
+import { useSpotReviews } from '../hooks/useLocalData';
 
 /**
  * Offer card in the list next to the map.
@@ -11,6 +12,7 @@ export default function SpotListItem({ spot, distanceText, selected, onHover, re
   const navigate = useNavigate();
   const photo = spot.imageUrls?.[0];
   const feature = spotAmenities(spot)[0];
+  const reviews = useSpotReviews(spot.id);
   const href = `/parking-spots/${spot.id}${reserveQuery}`;
 
   return (
@@ -40,6 +42,7 @@ export default function SpotListItem({ spot, distanceText, selected, onHover, re
             <p>
               {spot.address}
               {distanceText && <> • {distanceText}</>}
+              {reviews.count > 0 && <span className="spot-card-rating"> • ★ {reviews.average.toFixed(1).replace('.', ',')} ({reviews.count})</span>}
             </p>
           </div>
           <span className="spot-card-price">{Number(spot.pricePerHour).toLocaleString('pl-PL')} zł/h</span>

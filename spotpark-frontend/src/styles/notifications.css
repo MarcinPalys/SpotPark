@@ -1,0 +1,65 @@
+/* ===== Notifications (bell, dropdown, toasts) ===== */
+.notif { position: relative; }
+.notif-bell {
+  position: relative; display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px;
+  border-radius: 12px; border: 1px solid var(--border); background: #fff; color: var(--navy); cursor: pointer;
+  transition: background 0.12s, border-color 0.12s;
+}
+.notif-bell:hover, .notif-bell-open { background: #f0f4f1; border-color: #c5d0c9; }
+.notif-count {
+  position: absolute; top: -6px; right: -6px; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 999px;
+  background: var(--danger); color: #fff; font-size: 11px; font-weight: 700; line-height: 20px; text-align: center;
+  border: 2px solid #fff; box-sizing: content-box;
+}
+
+.notif-panel {
+  position: absolute; top: calc(100% + 10px); right: 0; z-index: 1200; width: min(420px, calc(100vw - 24px));
+  background: #fff; border: 1px solid var(--border); border-radius: 16px; overflow: hidden;
+  box-shadow: 0 24px 48px -16px rgba(15, 39, 71, 0.35); animation: notif-in 0.14s ease-out;
+}
+@keyframes notif-in { from { opacity: 0; transform: translateY(-6px); } }
+.notif-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 14px 16px; border-bottom: 1px solid var(--border); }
+.notif-head strong { font-size: 16px; color: var(--navy); }
+.notif-head button { border: none; background: none; padding: 0; cursor: pointer; font: inherit; font-size: 12px; font-weight: 600; color: var(--primary); }
+.notif-head button:hover { text-decoration: underline; }
+.notif-list { list-style: none; max-height: min(460px, 65vh); overflow-y: auto; }
+.notif-foot { padding: 10px 16px; font-size: 11px; color: var(--text-muted); background: #f8faf9; border-top: 1px solid var(--border); text-align: center; }
+
+.notif-item > button {
+  width: 100%; display: flex; align-items: flex-start; gap: 12px; padding: 12px 16px; border: none; background: none;
+  text-align: left; cursor: pointer; font: inherit; border-bottom: 1px solid #eef2f0; transition: background 0.1s;
+}
+.notif-item > button:hover { background: #f5f8f6; }
+.notif-unread > button { background: #f3faf5; }
+.notif-icon { flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; border-radius: 10px; }
+.notif-green { background: #dcfce7; color: #15803d; }
+.notif-amber { background: #fef3c7; color: #b45309; }
+.notif-blue { background: #e0f2fe; color: #0369a1; }
+.notif-red { background: #fee2e2; color: #b91c1c; }
+.notif-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.notif-text strong { font-size: 14px; color: var(--navy); }
+.notif-text > span { font-size: 13px; line-height: 1.45; color: #475569; }
+.notif-text em { font-style: normal; font-size: 11px; color: var(--text-muted); margin-top: 2px; }
+.notif-dot { flex-shrink: 0; width: 9px; height: 9px; margin-top: 6px; border-radius: 50%; background: var(--primary); }
+
+.notif-empty { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 32px 20px; text-align: center; }
+.notif-empty span { display: inline-flex; align-items: center; justify-content: center; width: 52px; height: 52px; border-radius: 16px; background: #f0f4f1; color: var(--text-muted); }
+.notif-empty p { font-weight: 600; color: var(--navy); }
+.notif-empty small { font-size: 12px; color: var(--text-muted); }
+
+/* Toasts (bottom-right) */
+.notif-toasts { position: fixed; right: 20px; bottom: 20px; z-index: 1300; display: flex; flex-direction: column; gap: 10px; width: min(380px, calc(100vw - 40px)); }
+.notif-toast {
+  position: relative; background: #fff; border: 1px solid var(--border); border-left: 4px solid var(--primary);
+  border-radius: 12px; overflow: hidden; box-shadow: 0 16px 36px -14px rgba(15, 39, 71, 0.45); animation: notif-in 0.2s ease-out;
+}
+.notif-toast .notif-item > button { border-bottom: none; padding-right: 36px; }
+.notif-toast-close {
+  position: absolute; top: 8px; right: 8px; display: inline-flex; padding: 4px; border: none; border-radius: 6px;
+  background: none; color: var(--text-muted); cursor: pointer;
+}
+.notif-toast-close:hover { background: #f0f4f1; color: var(--navy); }
+
+@media (max-width: 860px) {
+  .notif-panel { position: fixed; top: calc(var(--nav-height) + 6px); right: 12px; }
+}

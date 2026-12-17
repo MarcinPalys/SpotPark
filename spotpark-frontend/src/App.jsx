@@ -7,6 +7,8 @@ import RegisterPage from './pages/RegisterPage';
 import ParkingSpotDetailPage from './pages/ParkingSpotDetailPage';
 import DashboardPage from './pages/DashboardPage';
 import AddParkingSpotPage from './pages/AddParkingSpotPage';
+import BecomeOwnerPage from './pages/BecomeOwnerPage';
+import PaymentReturnPage from './pages/PaymentReturnPage';
 import TermsPage from './pages/TermsPage';
 import ScrollToTop from './components/ScrollToTop';
 
@@ -21,11 +23,21 @@ export default function App() {
           <Route path="/login" element={<LoginPage />} />
           <Route path="/register" element={<RegisterPage />} />
           <Route path="/regulamin" element={<TermsPage />} />
-          {/* Open without login for now — see AddParkingSpotPage (local save when logged out) */}
-          <Route path="/parking-spots/new" element={<AddParkingSpotPage />} />
           <Route path="/parking-spots/:id" element={<ParkingSpotDetailPage />} />
+
+          {/* Owner role required (POST /api/parking-spots); drivers are offered "Zostań właścicielem". */}
+          <Route path="/parking-spots/new" element={
+            <ProtectedRoute role="Owner"><AddParkingSpotPage /></ProtectedRoute>
+          } />
+          <Route path="/zostan-wlascicielem" element={
+            <ProtectedRoute><BecomeOwnerPage /></ProtectedRoute>
+          } />
           <Route path="/dashboard" element={
             <ProtectedRoute><DashboardPage /></ProtectedRoute>
+          } />
+          {/* The payment gateway sends the user back here: /payments/return?paymentId={id} */}
+          <Route path="/payments/return" element={
+            <ProtectedRoute><PaymentReturnPage /></ProtectedRoute>
           } />
         </Routes>
       </main>

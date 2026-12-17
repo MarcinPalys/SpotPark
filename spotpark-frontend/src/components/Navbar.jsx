@@ -1,17 +1,21 @@
 import { useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { useAuth } from '../context/AuthContext';
+import { useAuth } from '../hooks/useAuth';
 import Icon from './Icon';
+import Avatar from './Avatar';
+import NotificationBell from './NotificationBell';
 import logo from '../assets/logo-header.png';
 
-const TABS = [
-  { to: '/', icon: 'search', label: 'Szukaj miejsca' },
-  { to: '/dashboard', icon: 'user', label: 'Panel właściciela' },
-  { to: '/regulamin', icon: 'document', label: 'Regulamin' },
-];
-
 export default function Navbar() {
-  const { isAuthenticated, logout } = useAuth();
+  const { isAuthenticated, isOwner, user, logout } = useAuth();
+
+  // "Panel właściciela" only for owners; a driver sees his reservations instead.
+  const tabs = [
+    { to: '/', icon: 'search', label: 'Szukaj miejsca' },
+    isOwner && { to: '/dashboard', icon: 'user', label: 'Panel właściciela' },
+    isAuthenticated && !isOwner && { to: '/dashboard', icon: 'calendar', label: 'Moje rezerwacje' },
+    { to: '/regulamin', icon: 'document', label: 'Regulamin' },
+  ].filter(Boolean);
   const navigate = useNavigate();
   const location = useLocation();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -39,7 +43,7 @@ export default function Navbar() {
 
         <div className={`navbar-menu${menuOpen ? ' navbar-menu-open' : ''}`}>
           <div className="nav-tabs">
-            {TABS.map((tab) => (
+            {tabs.map((tab) => (
               <Link
                 key={tab.label}
                 to={tab.to}
@@ -54,19 +58,30 @@ export default function Navbar() {
           <div className="nav-actions">
             {isAuthenticated ? (
               <>
-                <Link to="/dashboard" className="btn btn-outline nav-login">
-                  <Icon name="user" size={18} /> Mój panel
+                <NotificationBell userId={user?.id} isOwner={isOwner} />
+                <Link to="/dashboard?tab=profile" className="nav-user" title={user?.email ?? ''}>
+                  <Avatar userId={user?.id} name={user?.firstName || user?.email} size={26} /> {user?.firstName || 'Moje konto'}
+                  <em>{isOwner ? 'Właściciel' : 'Kierowca'}</em>
                 </Link>
                 <button onClick={handleLogout} className="btn btn-ghost">Wyloguj</button>
+                {isOwner ? (
+                  <Link to="/parking-spots/new" className="btn btn-primary nav-cta">
+                    <Icon name="plus" size={18} strokeWidth={2.2} /> Dodaj miejsce
+                  </Link>
+                ) : (
+                  <Link to="/zostan-wlascicielem" className="btn btn-primary nav-cta">
+                    <Icon name="parking" size={18} /> Zostań właścicielem
+                  </Link>
+                )}
               </>
             ) : (
-              <Link to="/login" className="btn btn-outline nav-login">
-                <Icon name="user" size={18} /> Zaloguj się
-              </Link>
+              <>
+                <Link to="/login" className="btn btn-outline nav-login">
+                  <Icon name="user" size={18} /> Zaloguj się
+                </Link>
+                <Link to="/register" className="btn btn-primary nav-cta">Załóż konto</Link>
+              </>
             )}
-            <Link to="/parking-spots/new" className="btn btn-primary nav-cta">
-              <Icon name="plus" size={18} strokeWidth={2.2} /> Dodaj miejsce
-            </Link>
           </div>
         </div>
 

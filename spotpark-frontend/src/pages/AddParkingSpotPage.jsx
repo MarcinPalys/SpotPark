@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { parkingSpotService } from '../services/parkingSpotService';
-import { StorageFullError } from '../services/localSpotStore';
-import { useAuth } from '../context/AuthContext';
+import { availabilityService } from '../services/availabilityService';
 import AddressSearch from '../components/map/AddressSearch';
 import Icon from '../components/Icon';
 import { compressImage } from '../utils/image';
-import { isTime, timeToMinutes } from '../utils/time';
+import { getApiError } from '../utils/apiError';
+import { isTime, timeToMinutes, toDateInput } from '../utils/time';
 import '../styles/add-spot.css';
 
 // Based on the Google Stitch design "nazwa1" (Dodaj miejsce parkingowe), in SpotPark colours,
@@ -34,6 +34,16 @@ const ACCESS_METHODS = [
 
 const DAYS = ['Pon', 'Wt', 'Śr', 'Czw', 'Pt', 'Sob', 'Nd'];
 const PRICE_PRESETS = [6, 8, 10, 12];
+// How far ahead availability windows are created after publishing (one window per day).
+const PUBLISH_PERIODS = [
+  { weeks: 2, label: '2 tygodnie' },
+  { weeks: 4, label: '4 tygodnie' },
+  { weeks: 8, label: '8 tygodni' },
+  { weeks: 12, label: '3 miesiące' },
+];
+// Limits enforced by the backend (POST /api/parking-spots).
+const LIMITS = { title: 100, address: 200, description: 2000, priceMin: 0.01, priceMax: 1000 };
+const WINDOW_CONCURRENCY = 3;
 const WEEKS_PER_MONTH = 4.33;
 const ASSUMED_OCCUPANCY = 0.44; // share of free hours that actually get booked (rough estimate)
 
@@ -47,7 +57,58 @@ const EMPTY_DRAFT = {
   days: [0, 1, 2, 3, 4],
   from: '08:00',
   to: '18:00',
+  weeks: 4,
 };
+
+/**
+ * Turns the weekly schedule into availability windows for the next `weeks` weeks:
+ * one window per selected day (from–to, local time). "00:00–23:59" means the whole day, and
+ * whole days that follow each other are merged (touching windows count as one for the backend).
+ * Windows that have already ended are skipped (the backend rejects them).
+ */
+function buildWindows({ days, from, to, weeks }) {
+  const windows = [];
+  const now = new Date();
+  const day = new Date(now);
+  day.setHours(0, 0, 0, 0);
+  const wholeDay = from === '00:00' && to === '23:59';
+
+  for (let i = 0; i < weeks * 7; i += 1, day.setDate(day.getDate() + 1)) {
+    const weekday = (day.getDay() + 6) % 7; // Monday = 0
+    if (!days.includes(weekday)) continue;
+    const date = toDateInput(day);
+    const start = new Date(`${date}T${from}`);
+    const end = wholeDay ? new Date(start.getTime() + 24 * 3600 * 1000) : new Date(`${date}T${to}`);
+    if (end <= now) continue;
+
+    const previous = windows.at(-1);
+    if (previous && previous.end.getTime() === start.getTime()) previous.end = end;
+    else windows.push({ start, end });
+  }
+  return windows.map((w) => ({ startDate: w.start.toISOString(), endDate: w.end.toISOString() }));
+}
+
+/** Runs async tasks with a small concurrency limit; returns the number of failures. */
+async function runLimited(tasks, limit, onProgress) {
+  let next = 0;
+  let done = 0;
+  let failed = 0;
+  const worker = async () => {
+    while (next < tasks.length) {
+      const task = tasks[next];
+      next += 1;
+      try {
+        await task();
+      } catch {
+        failed += 1;
+      }
+      done += 1;
+      onProgress(done);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, tasks.length) }, worker));
+  return failed;
+}
 
 function loadDraft() {
   try {
@@ -95,7 +156,6 @@ function StepHead({ number, title, text }) {
 
 export default function AddParkingSpotPage() {
   const navigate = useNavigate();
-  const { isAuthenticated } = useAuth();
 
   const [draft, setDraft] = useState(loadDraft);
   const [prevLocation, setPrevLocation] = useState(draft.location);
@@ -103,7 +163,8 @@ export default function AddParkingSpotPage() {
   const [photoError, setPhotoError] = useState('');
   const [submitted, setSubmitted] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [saveError, setSaveError] = useState('');
+  const [saveErrors, setSaveErrors] = useState([]);
+  const [progress, setProgress] = useState(null); // { done, total } while sending availability windows
   const fileRef = useRef(null);
 
   const update = (patch) => setDraft((d) => ({ ...d, ...patch }));
@@ -136,18 +197,29 @@ export default function AddParkingSpotPage() {
   const spotType = SPOT_TYPES.find((t) => t.key === draft.type) ?? SPOT_TYPES[0];
   const access = ACCESS_METHODS.find((a) => a.key === draft.access) ?? ACCESS_METHODS[0];
 
+  const fullAddress = location
+    ? (draft.district && !location.address.includes(draft.district) ? `${location.address}, ${draft.district}` : location.address)
+    : '';
+  const hasTwoDecimalsMax = /^\d+([.,]\d{1,2})?$/.test(String(draft.price).trim());
+  const windowCount = timesValid && draft.days.length ? buildWindows(draft).length : 0;
+
   const errors = {};
   if (!location) errors.location = 'Wybierz adres z listy podpowiedzi.';
-  if (!(priceValue >= 1 && priceValue <= 200)) errors.price = 'Podaj stawkę od 1 do 200 zł za godzinę.';
+  else if (location.lat === 0 && location.lng === 0) errors.location = 'Miejsce musi być wskazane na mapie.';
+  else if (fullAddress.length > LIMITS.address) errors.location = `Adres może mieć maksymalnie ${LIMITS.address} znaków.`;
+  if (!(priceValue >= LIMITS.priceMin && priceValue <= LIMITS.priceMax) || !hasTwoDecimalsMax) {
+    errors.price = 'Podaj stawkę od 0,01 do 1000 zł (maks. 2 miejsca po przecinku).';
+  }
   if (!draft.days.length) errors.days = 'Zaznacz przynajmniej jeden dzień.';
   if (!timesValid) errors.hours = 'Godzina „Dostępne do” musi być późniejsza niż „Dostępne od”.';
+  else if (draft.days.length && windowCount === 0) errors.hours = 'W wybranym okresie nie ma żadnego przyszłego terminu.';
   const showError = (field) => submitted && errors[field];
 
   // ----- handlers -----
   const toggleDay = (index) =>
     update({ days: draft.days.includes(index) ? draft.days.filter((d) => d !== index) : [...draft.days, index] });
 
-  const back = () => navigate(isAuthenticated ? '/dashboard' : '/');
+  const back = () => navigate('/dashboard');
   const cancel = () => {
     clearDraft();
     back();
@@ -166,9 +238,6 @@ export default function AddParkingSpotPage() {
   };
 
   const buildPayload = () => {
-    const address = draft.district && !location.address.includes(draft.district)
-      ? `${location.address}, ${draft.district}`
-      : location.address;
     const details = [
       draft.spotNumber.trim() && `Stanowisko: ${draft.spotNumber.trim()}`,
       `Wjazd: ${access.label}`,
@@ -178,9 +247,9 @@ export default function AddParkingSpotPage() {
     // The API only stores title/description/address/coords/price, so the extra
     // fields go into the description ("Udogodnienia:" drives filters and detail tiles).
     return {
-      title: `${streetOf(location.address)} — ${spotType.short}`,
-      description: `${details}\n\nUdogodnienia: ${spotType.short}, ${access.tag}`,
-      address,
+      title: `${streetOf(location.address)} — ${spotType.short}`.slice(0, LIMITS.title),
+      description: `${details}\n\nUdogodnienia: ${spotType.short}, ${access.tag}`.slice(0, LIMITS.description),
+      address: fullAddress,
       latitude: location.lat,
       longitude: location.lng,
       pricePerHour: Math.round(priceValue * 100) / 100,
@@ -190,40 +259,38 @@ export default function AddParkingSpotPage() {
   const handleSubmit = async (e) => {
     e.preventDefault();
     setSubmitted(true);
-    setSaveError('');
+    setSaveErrors([]);
     if (Object.keys(errors).length) {
       requestAnimationFrame(() =>
         document.querySelector('.field-error')?.scrollIntoView({ behavior: 'smooth', block: 'center' }));
       return;
     }
-    const payload = buildPayload();
 
-    if (!isAuthenticated) {
-      try {
-        const spot = parkingSpotService.createLocal({ ...payload, imageUrls: photo ? [photo] : [] });
-        clearDraft();
-        navigate(`/parking-spots/${spot.id}`, { state: { justCreated: true } });
-      } catch (err) {
-        setSaveError(err instanceof StorageFullError
-          ? 'Pamięć przeglądarki jest pełna. Usuń zdjęcie albo starsze ogłoszenia i spróbuj ponownie.'
-          : 'Nie udało się zapisać miejsca w przeglądarce.');
-      }
+    setSaving(true);
+    let spot;
+    try {
+      // The API has no image upload yet, so the photo is not sent to the server.
+      spot = await parkingSpotService.create(buildPayload());
+    } catch (err) {
+      // 400 -> { error, errors[] } with Polish messages; 401/403 -> session or role problem.
+      setSaveErrors(getApiError(err, 'Nie udało się zapisać miejsca.').messages);
+      setSaving(false);
       return;
     }
 
-    setSaving(true);
-    try {
-      // The API has no image upload yet, so the photo is not sent to the server.
-      const spot = await parkingSpotService.create(payload);
-      clearDraft();
-      navigate(`/parking-spots/${spot.id}`, { state: { justCreated: true } });
-    } catch (err) {
-      setSaveError(err.response?.status === 401
-        ? 'Twoja sesja wygasła. Zaloguj się ponownie, aby opublikować miejsce.'
-        : 'Nie udało się zapisać miejsca. Sprawdź, czy serwer działa, i spróbuj ponownie.');
-    } finally {
-      setSaving(false);
-    }
+    // A spot without availability windows cannot be booked: send one window per day.
+    const windows = buildWindows(draft);
+    setProgress({ done: 0, total: windows.length });
+    const failed = await runLimited(
+      windows.map((w) => () => availabilityService.add(spot.id, w.startDate, w.endDate)),
+      WINDOW_CONCURRENCY,
+      (done) => setProgress({ done, total: windows.length }),
+    );
+
+    clearDraft();
+    navigate(`/parking-spots/${spot.id}`, {
+      state: { justCreated: true, windowsAdded: windows.length - failed, windowsFailed: failed },
+    });
   };
 
   const previewTitle = location ? `${streetOf(location.address)} — ${spotType.short}` : 'Twoje stanowisko';
@@ -239,7 +306,7 @@ export default function AddParkingSpotPage() {
           <div className="task-header-left">
             <button type="button" className="task-back" onClick={back}>
               <Icon name="arrowRight" size={16} className="flip" />
-              {isAuthenticated ? 'Wróć do panelu' : 'Wróć do mapy'}
+              Wróć do panelu
             </button>
             <span className="task-divider" aria-hidden="true" />
             <img src="/favicon.png" alt="" className="task-logo" width="32" height="32" />
@@ -253,15 +320,6 @@ export default function AddParkingSpotPage() {
         <div className="add-spot-intro">
           <h1>Wystaw swoje stanowisko na wynajem</h1>
           <p>Określ lokalizację, sposób otwierania bramy, stawkę godzinową oraz dni, w których miejsce stoi puste.</p>
-          {!isAuthenticated && (
-            <p className="add-spot-login">
-              <Icon name="info" size={16} />
-              <span>
-                Nie jesteś zalogowany — ogłoszenie zapisze się tylko w tej przeglądarce.{' '}
-                <Link to="/login" state={{ from: '/parking-spots/new' }}>Zaloguj się</Link>, aby opublikować je dla wszystkich.
-              </span>
-            </p>
-          )}
         </div>
 
         <form className="sp-layout" onSubmit={handleSubmit} noValidate>
@@ -404,6 +462,26 @@ export default function AddParkingSpotPage() {
                 </label>
               </div>
               {showError('hours') && <p className="field-error">{errors.hours}</p>}
+
+              <div className="sp-grid-2">
+                <label className="sp-field">
+                  <span>Publikuj terminy na</span>
+                  <span className="sp-select">
+                    <select value={draft.weeks} onChange={(e) => update({ weeks: Number(e.target.value) })}>
+                      {PUBLISH_PERIODS.map((p) => <option key={p.weeks} value={p.weeks}>{p.label}</option>)}
+                    </select>
+                    <Icon name="chevronDown" size={18} />
+                  </span>
+                </label>
+                <p className="sp-hint">
+                  <Icon name="info" size={16} />
+                  <span>
+                    Kierowcy mogą rezerwować tylko w tych terminach ({windowCount}{' '}
+                    {windowCount === 1 ? 'termin' : 'terminów'}). Kolejne dodasz w panelu właściciela.
+                    Ustaw 00:00–23:59, aby udostępnić całą dobę.
+                  </span>
+                </p>
+              </div>
             </section>
           </div>
 
@@ -439,7 +517,7 @@ export default function AddParkingSpotPage() {
               {(photo || photoError) && (
                 <div className="sp-photo-meta">
                   <span className={photoError ? 'sp-photo-error' : ''}>
-                    {photoError || 'Widoczne dla kierowców na mapie i w wynikach'}
+                    {photoError || 'Tylko podgląd — serwer nie zapisuje jeszcze zdjęć'}
                   </span>
                   {photo && <button type="button" onClick={() => setPhoto(null)}>Usuń</button>}
                 </div>
@@ -457,6 +535,7 @@ export default function AddParkingSpotPage() {
                 <dl className="sp-facts">
                   <div><dt><Icon name="calendar" size={16} /> Dostępność</dt><dd>{formatDays(draft.days)}</dd></div>
                   <div><dt><Icon name="clock" size={16} /> Godziny</dt><dd>{timesValid ? `${draft.from}–${draft.to}` : '—'}</dd></div>
+                  <div><dt><Icon name="calendar" size={16} /> Terminy do rezerwacji</dt><dd>{windowCount}</dd></div>
                   <div><dt><Icon name="wallet" size={16} /> Stawka</dt><dd className="sp-mono">{priceValue > 0 ? `${formatMoney(priceValue)} / h` : '—'}</dd></div>
                 </dl>
               </div>
@@ -467,12 +546,18 @@ export default function AddParkingSpotPage() {
                 <small>przy ok. {Math.round(ASSUMED_OCCUPANCY * 100)}% obłożenia z {freeHoursPerMonth} wolnych godzin</small>
               </div>
 
-              {saveError && <div className="alert alert-error">{saveError}</div>}
+              {saveErrors.length > 0 && (
+                <div className="alert alert-error sp-errors" role="alert">
+                  <strong>Nie udało się opublikować miejsca:</strong>
+                  <ul>{saveErrors.map((m) => <li key={m}>{m}</li>)}</ul>
+                </div>
+              )}
 
               <div className="sp-actions">
                 <button type="submit" className="sp-btn sp-btn-primary" disabled={saving}>
                   <Icon name="upload" size={18} strokeWidth={2.2} />
-                  {saving ? 'Publikowanie…' : 'Opublikuj stanowisko'}
+                  {!saving ? 'Opublikuj stanowisko'
+                    : progress ? `Dodawanie terminów ${progress.done}/${progress.total}…` : 'Publikowanie…'}
                 </button>
                 <button type="button" className="sp-btn sp-btn-secondary" onClick={cancel}>Anuluj</button>
               </div>

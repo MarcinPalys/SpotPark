@@ -13,6 +13,15 @@ export function matchesFilter(spot, key) {
   return filter.pattern.test(`${spot.title ?? ''} ${spot.description ?? ''}`);
 }
 
+/**
+ * Details written into the description by the add-spot form:
+ * "Stanowisko: B-08", "Wjazd: …", "Dostępność: Pon–Pt, 08:00–18:00".
+ */
+export function spotDetails(spot) {
+  const line = (label) => new RegExp(`^${label}:\\s*(.+)$`, 'm').exec(spot.description ?? '')?.[1]?.trim() ?? null;
+  return { number: line('Stanowisko'), access: line('Wjazd'), availability: line('Dostępność') };
+}
+
 /** Amenities listed by the host ("Udogodnienia: …" line of the description). */
 export function spotAmenities(spot) {
   const match = /Udogodnienia:\s*(.+)$/m.exec(spot.description ?? '');

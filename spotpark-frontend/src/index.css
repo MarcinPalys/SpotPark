@@ -223,3 +223,16 @@ body {
   .nav-tab-active::after { display: none; }
   .nav-actions { flex-direction: column; align-items: stretch; }
 }
+
+/* Logged-in user chip in the navbar */
+.nav-user {
+  display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.45rem 0.75rem; border-radius: 10px;
+  background: #f0f4f1; color: var(--navy); font-size: 0.88rem; font-weight: 600; white-space: nowrap;
+}
+.nav-user em {
+  font-style: normal; font-size: 0.7rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em;
+  padding: 0.1rem 0.4rem; border-radius: 6px; background: var(--primary-soft); color: var(--primary-hover);
+}
+@media (max-width: 1360px) { .nav-user em { display: none; } }
+.alert-warning { background: #fffbeb; color: #92400e; border: 1px solid #fde68a; }
+.alert-warning a { color: #92400e; font-weight: 700; }

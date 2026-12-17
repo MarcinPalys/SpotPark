@@ -7,8 +7,9 @@ import KrakowMap from '../components/map/KrakowMap';
 import Icon from '../components/Icon';
 import { KRAKOW_CENTER, distanceKm, formatDistance, hasCoordinates } from '../utils/geo';
 import {
-  defaultTimeWindow, hoursBetween, isTime, minutesToTime, relativeDayText, timeToMinutes, toDateInput,
+  defaultTimeWindow, hoursBetween, isTime, minutesToTime, relativeDayText, timeToMinutes, toDateInput, toUtcIso,
 } from '../utils/time';
+import { getApiError } from '../utils/apiError';
 import { plural } from '../utils/plural';
 import { SPOT_FILTERS, matchesFilter, spotAmenities } from '../utils/spotCategories';
 import '../styles/home.css';
@@ -35,30 +36,42 @@ export default function HomePage() {
   const [sort, setSort] = useState('distance');
   const [selectedId, setSelectedId] = useState(null); // chosen via a map pin
   const [hoveredId, setHoveredId] = useState(null); // card under the mouse
+  // Last search sent to GET /parking-spots/available; null = browsing all offers.
+  const [search, setSearch] = useState(null);
 
   const addressRef = useRef(null);
   const listRef = useRef(null);
+  const requestRef = useRef(0); // ignores responses of outdated requests
 
-  useEffect(() => {
+  const fetchAll = useCallback(() => {
+    const id = ++requestRef.current;
     parkingSpotService.getAll()
-      .then(setSpots)
-      .catch(() => setError('Nie udało się pobrać miejsc parkingowych. Spróbuj ponownie później.'))
-      .finally(() => setLoading(false));
+      .then((data) => { if (id === requestRef.current) setSpots(data); })
+      .catch((err) => {
+        if (id === requestRef.current) setError(getApiError(err, 'Nie udało się pobrać miejsc parkingowych.').messages.join(' '));
+      })
+      .finally(() => { if (id === requestRef.current) setLoading(false); });
   }, []);
+
+  useEffect(fetchAll, [fetchAll]);
+
+  const loadAll = () => {
+    setLoading(true);
+    setError('');
+    fetchAll();
+  };
 
   // ----- derived data -----
   const hasLocation = Boolean(location && !location.pending);
   const reference = hasLocation ? location : KRAKOW_CENTER;
 
-  const withDistance = spots.map((spot) => ({
+  // With a search the backend already returns only free spots within the radius.
+  const nearby = spots.map((spot) => ({
     spot,
     distance: hasCoordinates(spot)
       ? distanceKm(reference, { lat: spot.latitude, lng: spot.longitude })
       : null,
   }));
-  const nearby = hasLocation
-    ? withDistance.filter((x) => x.distance != null && x.distance <= NEARBY_RADIUS_KM)
-    : withDistance;
   const results = nearby
     .filter((x) => matchesFilter(x.spot, filter))
     .sort((a, b) => {
@@ -73,7 +86,6 @@ export default function HomePage() {
   const timesValid = isTime(start) && isTime(end) && timeToMinutes(end) > timeToMinutes(start);
   const hours = timesValid ? hoursBetween(start, end) : 0;
   const reserveQuery = timesValid ? `?start=${date}T${start}&end=${date}T${end}` : '';
-  const dayText = relativeDayText(date);
 
   // ----- handlers -----
   const normalizeTimes = () => {
@@ -93,10 +105,53 @@ export default function HomePage() {
     document.getElementById(`spot-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   }, []);
 
+  /** GET /parking-spots/available for the chosen date + hours, optionally around `loc`. */
+  const runSearch = (loc) => {
+    if (!timesValid) {
+      setError('Podaj poprawne godziny — „Do godziny” musi być później niż „Od godziny”.');
+      return;
+    }
+    const id = ++requestRef.current;
+    const spec = { date, start, end, location: loc };
+    setLoading(true);
+    setError('');
+    parkingSpotService.getAvailable({
+      start: toUtcIso(date, start),
+      end: toUtcIso(date, end),
+      lat: loc?.lat,
+      lng: loc?.lng,
+      radius: NEARBY_RADIUS_KM,
+    })
+      .then((data) => {
+        if (id !== requestRef.current) return;
+        setSpots(data);
+        setSearch(spec);
+        setSelectedId(null);
+      })
+      .catch((err) => {
+        if (id === requestRef.current) setError(getApiError(err, 'Nie udało się wyszukać wolnych miejsc.').messages.join(' '));
+      })
+      .finally(() => { if (id === requestRef.current) setLoading(false); });
+    listRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  // Picking an address (or clicking the map) searches right away; clearing it searches the whole city.
+  const handleLocation = (loc) => {
+    setLocation(loc);
+    if (loc?.pending) return;
+    if (loc || search) runSearch(loc);
+  };
+
   const handleSearch = (e) => {
     e.preventDefault();
-    addressRef.current?.submit();
-    listRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+    const picked = addressRef.current?.submit(); // picks the highlighted suggestion -> handleLocation
+    if (!picked) runSearch(hasLocation ? location : null);
+  };
+
+  const showAllOffers = () => {
+    setSearch(null);
+    setLocation(null);
+    loadAll();
   };
 
   return (
@@ -111,7 +166,7 @@ export default function HomePage() {
                 variant="labeled"
                 label="Lokalizacja w Krakowie"
                 selectedAddress={location?.address}
-                onSelect={setLocation}
+                onSelect={handleLocation}
               />
             </div>
 
@@ -167,9 +222,15 @@ export default function HomePage() {
               ))}
             </div>
             <p className="filter-summary">
-              Wyświetlono <strong>{availableCount}</strong>{' '}
-              {plural(availableCount, ['wolne stanowisko', 'wolne stanowiska', 'wolnych stanowisk'])} na {dayText}
-              {timesValid && `, ${start}–${end}`}
+              {search ? (
+                <>
+                  Wyświetlono <strong>{availableCount}</strong>{' '}
+                  {plural(availableCount, ['wolne stanowisko', 'wolne stanowiska', 'wolnych stanowisk'])} na{' '}
+                  {relativeDayText(search.date)}, {search.start}–{search.end}
+                </>
+              ) : (
+                <>Wszystkich ofert: <strong>{results.length}</strong> · wybierz termin i kliknij „Szukaj miejsc”</>
+              )}
             </p>
           </div>
         </div>
@@ -179,7 +240,7 @@ export default function HomePage() {
       <main className="results">
         <section className="results-list" ref={listRef} aria-label="Lista dostępnych miejsc">
           <div className="results-head">
-            <h1>{hasLocation ? 'Wolne miejsca w pobliżu' : 'Wolne miejsca w Krakowie'}</h1>
+            <h1>{!search ? 'Oferty w Krakowie' : search.location ? 'Wolne miejsca w pobliżu' : 'Wolne miejsca w Krakowie'}</h1>
             <label className="results-sort">
               <span>Sortuj:</span>
               <select value={sort} onChange={(e) => setSort(e.target.value)}>
@@ -188,10 +249,16 @@ export default function HomePage() {
             </label>
           </div>
 
-          {hasLocation && (
+          {search ? (
             <p className="results-context">
-              W promieniu {NEARBY_RADIUS_KM} km od: <strong>{location.address}</strong>{' '}
-              <button type="button" onClick={() => setLocation(null)}>Pokaż cały Kraków</button>
+              Wolne przez cały termin {relativeDayText(search.date)}, {search.start}–{search.end}
+              {search.location && <> · w promieniu {NEARBY_RADIUS_KM} km od: <strong>{search.location.address}</strong></>}
+              {search.location && <button type="button" onClick={() => handleLocation(null)}>Cały Kraków</button>}
+              <button type="button" onClick={showAllOffers}>Pokaż wszystkie oferty</button>
+            </p>
+          ) : (
+            <p className="results-context">
+              Wybierz datę i godziny, a potem kliknij „Szukaj miejsc”, aby zobaczyć tylko miejsca wolne w tym terminie.
             </p>
           )}
 
@@ -202,11 +269,14 @@ export default function HomePage() {
             <div className="results-empty">
               <Icon name="parking" size={36} strokeWidth={1.5} />
               <p>
-                {hasLocation
-                  ? `Brak miejsc w promieniu ${NEARBY_RADIUS_KM} km spełniających kryteria.`
-                  : 'Brak miejsc spełniających kryteria.'}
+                {search?.location
+                  ? `Brak wolnych miejsc w promieniu ${NEARBY_RADIUS_KM} km w tym terminie.`
+                  : search ? 'Brak wolnych miejsc w tym terminie — spróbuj innych godzin.'
+                    : 'Brak ofert spełniających kryteria.'}
               </p>
-              <Link to="/parking-spots/new" className="btn btn-outline btn-sm">Dodaj miejsce</Link>
+              {search
+                ? <button type="button" className="btn btn-outline btn-sm" onClick={showAllOffers}>Pokaż wszystkie oferty</button>
+                : <Link to="/parking-spots/new" className="btn btn-outline btn-sm">Dodaj miejsce</Link>}
             </div>
           )}
 
@@ -230,7 +300,7 @@ export default function HomePage() {
           <KrakowMap
             spots={results.map((x) => x.spot)}
             selected={location}
-            onPick={setLocation}
+            onPick={handleLocation}
             activeId={hoveredId ?? selected?.spot.id ?? null}
             onSpotSelect={selectSpot}
           />

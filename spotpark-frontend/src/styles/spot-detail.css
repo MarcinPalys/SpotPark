@@ -150,3 +150,31 @@
   .spot-price { text-align: left; }
   .spot-tiles { grid-template-columns: 1fr; }
 }
+
+/* Free slots (availability minus reservations) */
+.free-slots { display: flex; flex-direction: column; gap: 0.5rem; padding-bottom: 1rem; border-bottom: 1px solid var(--border); }
+.free-slots-label { display: inline-flex; align-items: center; gap: 0.4rem; font-size: 0.8rem; font-weight: 600; color: var(--navy); }
+.free-slots-label .icon { color: var(--primary); }
+.free-slots-list { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+.free-slot {
+  font: inherit; font-size: 0.8rem; font-weight: 600; color: var(--primary-hover); cursor: pointer;
+  padding: 0.35rem 0.7rem; border-radius: 999px; background: var(--primary-soft); border: 1px solid #bbf7d0;
+  transition: background 0.1s, border-color 0.1s;
+}
+.free-slot:hover { background: #dcfce7; border-color: var(--primary); }
+.free-slot:disabled { cursor: default; opacity: 0.8; }
+.free-slots-empty { font-size: 0.82rem; color: var(--text-muted); }
+.free-slots-more { font-size: 0.78rem; color: var(--text-muted); align-self: center; }
+
+.booking-owner { display: flex; flex-direction: column; gap: 0.75rem; font-size: 0.9rem; color: #475569; }
+.booking-owner .btn { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
+.booking-paynote { display: flex; gap: 0.45rem; align-items: flex-start; font-size: 0.78rem; color: var(--text-muted); margin-top: -0.25rem; }
+.booking-paynote .icon { flex-shrink: 0; margin-top: 0.1rem; color: var(--primary); }
+
+/* Reviews */
+.spot-reviews-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 0.4rem; }
+.spot-reviews-head h2 { margin-bottom: 0; }
+a.spot-rating { text-decoration: none; color: inherit; }
+a.spot-rating:hover strong { text-decoration: underline; }
+.spot-owner .rating-chip { margin-top: 0.2rem; }
+.spot-owner-bio { margin-top: 0.4rem; font-size: 0.9rem; line-height: 1.55; color: #475569; white-space: pre-line; }

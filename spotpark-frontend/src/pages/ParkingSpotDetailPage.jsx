@@ -2,12 +2,20 @@ import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { parkingSpotService } from '../services/parkingSpotService';
 import { reservationService } from '../services/reservationService';
-import { useAuth } from '../context/AuthContext';
+import { paymentService } from '../services/paymentService';
+import { availabilityService } from '../services/availabilityService';
+import { useAuth } from '../hooks/useAuth';
 import Icon from '../components/Icon';
 import SpotLocationMap from '../components/map/SpotLocationMap';
+import Avatar from '../components/Avatar';
+import ReviewList from '../components/ReviewList';
+import { StarRating } from '../components/Stars';
+import { useProfileExtras, useSpotReviews, useUserReviews } from '../hooks/useLocalData';
 import { distanceKm, formatDistance, hasCoordinates } from '../utils/geo';
+import { getApiError } from '../utils/apiError';
 import {
-  defaultTimeWindow, hoursBetween, isInPast, isTime, minutesToTime, timeToMinutes, toDateInput,
+  defaultTimeWindow, formatDateTime, formatTime, hoursBetween, isInPast, isTime, minutesToTime,
+  timeToMinutes, toDateInput, toLocalParts, toUtcIso,
 } from '../utils/time';
 import { plural } from '../utils/plural';
 import { SPOT_FILTERS, matchesFilter, spotAmenities } from '../utils/spotCategories';
@@ -17,12 +25,7 @@ const RYNEK = { lat: 50.0617, lng: 19.9373 };
 const WALK_METERS_PER_MIN = 80;
 const MIN_HOURS = 0.5; // regulamin § 5: minimum 30 minutes
 const PLATE_KEY = 'spotpark.plate';
-
-const PAYMENT_METHODS = [
-  { key: 'blik', label: 'BLIK' },
-  { key: 'card', label: 'Karta' },
-  { key: 'transfer', label: 'Przelew' },
-];
+const FREE_SLOTS_DAYS = 14;
 
 const AMENITY_ICONS = [
   { pattern: /gara[żz]|zadasz/i, icon: 'car', title: 'Rodzaj miejsca' },
@@ -45,17 +48,42 @@ function readStoredPlate() {
   }
 }
 
+/** "pt, 19 gru · 08:00–18:00" (same day) or "19 gru, 08:00 → 21 gru, 18:00". */
+function formatSlot(slot) {
+  const start = new Date(slot.startDate);
+  const end = new Date(slot.endDate);
+  const sameDay = toDateInput(start) === toDateInput(end)
+    || (end.getTime() - start.getTime() <= 24 * 3600 * 1000 && end.getHours() === 0 && end.getMinutes() === 0);
+  if (sameDay) {
+    const day = start.toLocaleDateString('pl-PL', { weekday: 'short', day: 'numeric', month: 'short' });
+    return `${day} · ${formatTime(slot.startDate)}–${formatTime(slot.endDate)}`;
+  }
+  return `${formatDateTime(slot.startDate)} → ${formatDateTime(slot.endDate)}`;
+}
+
+/** Form values for a free slot: its first day, from the slot start (or now) for up to 2 hours. */
+function slotToForm(slot) {
+  const now = new Date();
+  const slotStart = new Date(slot.startDate);
+  const start = slotStart > now ? slotStart : new Date(Math.ceil(now.getTime() / (15 * 60000)) * 15 * 60000);
+  const { date, time } = toLocalParts(start);
+  const dayEnd = new Date(`${date}T23:59`);
+  const end = new Date(Math.min(new Date(slot.endDate).getTime(), start.getTime() + 2 * 3600000, dayEnd.getTime()));
+  return { date, start: time, end: toLocalParts(end).time };
+}
+
 export default function ParkingSpotDetailPage() {
   const { id } = useParams();
-  const { isAuthenticated } = useAuth();
+  const { isAuthenticated, user } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
-  const justCreated = location.state?.justCreated;
+  const created = location.state?.justCreated ? location.state : null;
   const [searchParams] = useSearchParams();
 
   const [spot, setSpot] = useState(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
+  const [slots, setSlots] = useState(null); // free slots (availability minus reservations), null = loading
 
   // The home-page search passes ?start=YYYY-MM-DDTHH:mm&end=… to pre-fill the form.
   const [form, setForm] = useState(() => {
@@ -67,17 +95,28 @@ export default function ParkingSpotDetailPage() {
     return { date: toDateInput(), ...defaultTimeWindow() };
   });
   const [plate, setPlate] = useState(readStoredPlate);
-  const [payment, setPayment] = useState('blik');
   const [submitted, setSubmitted] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [saveError, setSaveError] = useState('');
-  const [reservation, setReservation] = useState(null);
+  const [step, setStep] = useState(null); // 'reserving' | 'paying' while the booking is in progress
+  const [saveErrors, setSaveErrors] = useState([]);
+  const [unpaid, setUnpaid] = useState(null); // reservation created, but the payment could not be started
+  // Reviews (frontend-only for now) of the spot and of its host.
+  const spotReviews = useSpotReviews(id);
+  const hostReviews = useUserReviews(spot?.ownerId ?? null).host;
+  const hostBio = useProfileExtras(spot?.ownerId ?? null)?.bio;
 
   useEffect(() => {
     parkingSpotService.getById(id)
       .then(setSpot)
       .catch(() => setLoadError('Nie znaleziono tego miejsca parkingowego.'))
       .finally(() => setLoading(false));
+  }, [id]);
+
+  useEffect(() => {
+    const from = new Date();
+    const to = new Date(from.getTime() + FREE_SLOTS_DAYS * 24 * 3600 * 1000);
+    availabilityService.freeSlots(id, from.toISOString(), to.toISOString())
+      .then(setSlots)
+      .catch(() => setSlots([]));
   }, [id]);
 
   if (loading) {
@@ -101,12 +140,21 @@ export default function ParkingSpotDetailPage() {
   const mapped = hasCoordinates(spot);
   const fromRynek = mapped ? distanceKm(RYNEK, { lat: spot.latitude, lng: spot.longitude }) : null;
   const walkMinutes = fromRynek != null ? Math.max(1, Math.round((fromRynek * 1000) / WALK_METERS_PER_MIN)) : null;
+  const isOwnSpot = Boolean(user?.id) && spot.ownerId === user.id;
+  // Local reviews win over the API average (the API has no review endpoint yet).
+  const ratingCount = spotReviews.count || spot.reviewCount || 0;
+  const ratingAverage = spotReviews.count ? spotReviews.average : spot.averageRating ?? 0;
 
   const timesValid = isTime(form.start) && isTime(form.end) && timeToMinutes(form.end) > timeToMinutes(form.start);
   const hours = timesValid ? hoursBetween(form.start, form.end) : 0;
   const total = hours * price;
-  const startDate = new Date(`${form.date}T${form.start}`);
   const plateValue = plate.trim().toUpperCase().replace(/\s+/g, ' ');
+
+  // Does the chosen period fit into one of the free slots?
+  const chosenStart = timesValid ? new Date(`${form.date}T${form.start}`).getTime() : null;
+  const chosenEnd = timesValid ? new Date(`${form.date}T${form.end}`).getTime() : null;
+  const fitsSlot = !slots || !timesValid || slots.some((s) =>
+    new Date(s.startDate).getTime() <= chosenStart && chosenEnd <= new Date(s.endDate).getTime());
 
   const errors = {};
   if (!timesValid) errors.time = 'Godzina wyjazdu musi być późniejsza niż godzina wjazdu.';
@@ -142,7 +190,8 @@ export default function ParkingSpotDetailPage() {
   const handleSubmit = async (e) => {
     e.preventDefault();
     setSubmitted(true);
-    setSaveError('');
+    setSaveErrors([]);
+    setUnpaid(null);
     if (!isAuthenticated) {
       navigate('/login', { state: { from: `${location.pathname}${location.search}` } });
       return;
@@ -155,29 +204,38 @@ export default function ParkingSpotDetailPage() {
       // ignore — only a convenience
     }
 
-    setSaving(true);
+    // 1) reservation (status 0 = waiting for payment, 15 minutes to pay)
+    setStep('reserving');
+    let reservation;
     try {
-      // The API currently accepts only the spot and the time range
-      // (no licence plate / payment method yet — Przelewy24 is a later phase).
-      const res = await reservationService.create({
+      reservation = await reservationService.create({
         parkingSpotId: spot.id,
-        startDate: startDate.toISOString(),
-        endDate: new Date(`${form.date}T${form.end}`).toISOString(),
+        startDate: toUtcIso(form.date, form.start),
+        endDate: toUtcIso(form.date, form.end),
       });
-      setReservation(res);
     } catch (err) {
-      const status = err.response?.status;
-      setSaveError(
-        status === 401 ? 'Sesja wygasła. Zaloguj się ponownie, aby zarezerwować.'
-          : status === 400 || status === 409 ? (err.response?.data?.error || 'To miejsce jest już zajęte w wybranym terminie.')
-            : 'Nie udało się utworzyć rezerwacji. Sprawdź, czy serwer działa, i spróbuj ponownie.',
-      );
-    } finally {
-      setSaving(false);
+      setSaveErrors(getApiError(err, 'Nie udało się utworzyć rezerwacji.').messages);
+      setStep(null);
+      return;
+    }
+
+    // 2) payment -> 3) redirect to the gateway (locally the Mock gateway returns at once)
+    setStep('paying');
+    try {
+      const payment = await paymentService.start(reservation.id);
+      if (payment.redirectUrl) {
+        window.location.href = payment.redirectUrl;
+      } else {
+        navigate(`/payments/return?paymentId=${payment.id}`);
+      }
+    } catch (err) {
+      setUnpaid({ reservation, messages: getApiError(err, 'Nie udało się rozpocząć płatności.').messages });
+      setStep(null);
     }
   };
 
-  const canReserve = spot.isAvailable && !spot.isLocal;
+  const canReserve = spot.isAvailable && !isOwnSpot;
+  const busy = Boolean(step);
 
   return (
     <div className="spot-page">
@@ -189,17 +247,18 @@ export default function ParkingSpotDetailPage() {
             <span className="spot-subheader-divider" aria-hidden="true" />
             <span className="spot-subheader-title">Szczegóły stanowiska i rezerwacja</span>
           </div>
-          <span className="soft-badge">Natychmiastowe potwierdzenie</span>
+          <span className="soft-badge">Płatność online · Przelewy24</span>
         </div>
       </div>
 
       <div className="spot-main">
-        {justCreated && (
-          <div className="alert alert-success spot-created">
+        {created && (
+          <div className={`alert ${created.windowsFailed ? 'alert-warning' : 'alert-success'} spot-created`}>
             <strong>Miejsce zostało wystawione.</strong>{' '}
-            {spot.isLocal
-              ? 'Zapisaliśmy je w tej przeglądarce. Widać je już na mapie na stronie głównej.'
-              : 'Kierowcy zobaczą je teraz na mapie.'}
+            Dodano {created.windowsAdded} {plural(created.windowsAdded, ['termin', 'terminy', 'terminów'])} dostępności.
+            {created.windowsFailed > 0 && (
+              <> Nie udało się dodać {created.windowsFailed} — uzupełnij je w <Link to="/dashboard">panelu właściciela</Link>.</>
+            )}
           </div>
         )}
 
@@ -225,7 +284,7 @@ export default function ParkingSpotDetailPage() {
               <div className="spot-title-text">
                 <div className="spot-badges">
                   <span className={`soft-badge${spot.isAvailable ? '' : ' soft-badge-off'}`}>
-                    {spot.isAvailable ? 'Dostępne dziś' : 'Obecnie niedostępne'}
+                    {spot.isAvailable ? 'Aktywna oferta' : 'Oferta wstrzymana'}
                   </span>
                   {category && <span className="spot-category">{category}</span>}
                 </div>
@@ -234,11 +293,11 @@ export default function ParkingSpotDetailPage() {
                   {spot.address}
                   {fromRynek != null && <> • {formatDistance(fromRynek)} od Rynku Głównego ({walkMinutes} min pieszo)</>}
                 </p>
-                {spot.averageRating != null && (
-                  <p className="spot-rating">
-                    <Icon name="star" size={16} filled /> <strong>{spot.averageRating.toFixed(1).replace('.', ',')}</strong>
-                    {' '}({spot.reviewCount} {plural(spot.reviewCount, ['opinia', 'opinie', 'opinii'])})
-                  </p>
+                {ratingCount > 0 && (
+                  <a className="spot-rating" href="#opinie">
+                    <Icon name="star" size={16} filled /> <strong>{ratingAverage.toFixed(1).replace('.', ',')}</strong>
+                    {' '}({ratingCount} {plural(ratingCount, ['opinia', 'opinie', 'opinii'])})
+                  </a>
                 )}
               </div>
               <div className="spot-price">
@@ -275,18 +334,41 @@ export default function ParkingSpotDetailPage() {
               </section>
             )}
 
+            <section className="spot-box" id="opinie">
+              <div className="spot-reviews-head">
+                <h2>Opinie kierowców</h2>
+                {spotReviews.count > 0 && (
+                  <span className="rating-chip">
+                    <StarRating value={spotReviews.average} size={16} />
+                    <strong>{spotReviews.average.toFixed(1).replace('.', ',')}</strong> · {spotReviews.count}{' '}
+                    {plural(spotReviews.count, ['opinia', 'opinie', 'opinii'])}
+                  </span>
+                )}
+              </div>
+              <ReviewList
+                reviews={spotReviews.list}
+                limit={6}
+                emptyText="To miejsce nie ma jeszcze opinii. Kierowcy mogą je ocenić po opłaconej rezerwacji (w panelu „Moje rezerwacje”)."
+              />
+            </section>
+
             <section className="spot-box spot-owner">
-              <div className="spot-owner-avatar" aria-hidden="true"><Icon name="user" size={24} /></div>
+              <Avatar userId={spot.ownerId} name={isOwnSpot ? user?.firstName : 'Gospodarz'} size={52} />
               <div>
                 <div className="spot-owner-name">
-                  <h3>Gospodarz SpotPark</h3>
+                  <h3>{isOwnSpot ? 'To Twoje miejsce' : 'Gospodarz SpotPark'}</h3>
                   <span className="soft-badge">Prywatny właściciel</span>
                 </div>
-                <p>
-                  {spot.reviewCount > 0
-                    ? `${spot.reviewCount} ${plural(spot.reviewCount, ['opinia', 'opinie', 'opinii'])} kierowców o tym miejscu`
-                    : 'Nowe miejsce — bądź pierwszym kierowcą, który je oceni'}
-                </p>
+                {hostReviews.count > 0 ? (
+                  <p className="rating-chip">
+                    <StarRating value={hostReviews.average} size={14} />
+                    <strong>{hostReviews.average.toFixed(1).replace('.', ',')}</strong> jako gospodarz · {hostReviews.count}{' '}
+                    {plural(hostReviews.count, ['ocena', 'oceny', 'ocen'])}
+                  </p>
+                ) : (
+                  <p>Gospodarz nie ma jeszcze ocen od kierowców.</p>
+                )}
+                {hostBio && <p className="spot-owner-bio">{hostBio}</p>}
               </div>
             </section>
           </section>
@@ -294,20 +376,39 @@ export default function ParkingSpotDetailPage() {
           {/* RIGHT: booking */}
           <aside className="booking" aria-label="Formularz rezerwacji">
             <div className="booking-head">
-              <h2>Zarezerwuj termin</h2>
+              <h2>{isOwnSpot ? 'Twoje miejsce' : 'Zarezerwuj termin'}</h2>
               <span>{formatMoney(price)}/h</span>
             </div>
 
-            {reservation ? (
-              <div className="booking-success">
-                <Icon name="check" size={22} strokeWidth={2.4} />
-                <div>
-                  <strong>Rezerwacja potwierdzona!</strong>
-                  <p>
-                    {form.date.split('-').reverse().join('.')}, {form.start}–{form.end} · {formatMoney(Number(reservation.totalCost ?? total))}.
-                    Szczegóły znajdziesz w <Link to="/dashboard">panelu</Link>.
-                  </p>
+            {/* Free slots for the next days (availability windows minus reservations) */}
+            <div className="free-slots">
+              <span className="free-slots-label"><Icon name="calendar" size={16} /> Wolne terminy ({FREE_SLOTS_DAYS} dni)</span>
+              {slots === null ? (
+                <p className="free-slots-empty">Wczytywanie…</p>
+              ) : slots.length === 0 ? (
+                <p className="free-slots-empty">Właściciel nie udostępnił wolnych terminów w najbliższych dniach.</p>
+              ) : (
+                <div className="free-slots-list">
+                  {slots.slice(0, 8).map((s) => (
+                    <button
+                      key={`${s.startDate}-${s.endDate}`}
+                      type="button"
+                      className="free-slot"
+                      disabled={isOwnSpot}
+                      onClick={() => { setForm(slotToForm(s)); setSaveErrors([]); }}
+                    >
+                      {formatSlot(s)}
+                    </button>
+                  ))}
+                  {slots.length > 8 && <span className="free-slots-more">+{slots.length - 8} kolejnych</span>}
                 </div>
+              )}
+            </div>
+
+            {isOwnSpot ? (
+              <div className="booking-owner">
+                <p>Nie możesz zarezerwować własnego miejsca. Terminami dostępności i ofertą zarządzasz w panelu.</p>
+                <Link to="/dashboard" className="btn btn-primary booking-submit">Przejdź do panelu właściciela</Link>
               </div>
             ) : (
               <form className="booking-form" onSubmit={handleSubmit} noValidate>
@@ -342,6 +443,9 @@ export default function ParkingSpotDetailPage() {
                   </label>
                 </div>
                 {showError('time') && <p className="field-error">{errors.time}</p>}
+                {!errors.time && !fitsSlot && (
+                  <p className="booking-note">Wybrany czas wykracza poza wolne terminy — wybierz termin z listy powyżej.</p>
+                )}
 
                 <label className="booking-field">
                   <span>Numer rejestracyjny pojazdu</span>
@@ -358,24 +462,6 @@ export default function ParkingSpotDetailPage() {
                 </label>
                 {showError('plate') && <p className="field-error">{errors.plate}</p>}
 
-                <fieldset className="booking-payment">
-                  <legend>Metoda płatności</legend>
-                  <div className="payment-options">
-                    {PAYMENT_METHODS.map((m) => (
-                      <label key={m.key} className={`payment-option${payment === m.key ? ' payment-option-active' : ''}`}>
-                        <input
-                          type="radio"
-                          name="payment"
-                          value={m.key}
-                          checked={payment === m.key}
-                          onChange={() => setPayment(m.key)}
-                        />
-                        {m.label}
-                      </label>
-                    ))}
-                  </div>
-                </fieldset>
-
                 <div className="price-breakdown">
                   <div>
                     <span>{hours > 0 ? `${hours.toLocaleString('pl-PL')} godz. × ${formatMoney(price)}` : 'Wybierz godziny'}</span>
@@ -391,23 +477,31 @@ export default function ParkingSpotDetailPage() {
                     <strong>{formatMoney(total)}</strong>
                   </div>
                 </div>
+                <p className="booking-paynote">
+                  <Icon name="card" size={16} /> Zapłacisz na stronie Przelewy24 (BLIK, karta lub przelew). Masz na to 15 minut — potem rezerwacja wygasa.
+                </p>
 
-                {saveError && <div className="alert alert-error">{saveError}</div>}
-                {!canReserve && (
-                  <p className="booking-note">
-                    {spot.isLocal
-                      ? 'To ogłoszenie jest zapisane tylko w tej przeglądarce, więc nie można go jeszcze zarezerwować.'
-                      : 'To miejsce jest obecnie niedostępne.'}
-                  </p>
+                {saveErrors.length > 0 && (
+                  <div className="alert alert-error" role="alert">
+                    {saveErrors.map((m) => <div key={m}>{m}</div>)}
+                  </div>
                 )}
+                {unpaid && (
+                  <div className="alert alert-warning" role="alert">
+                    <strong>Rezerwacja została utworzona, ale płatność nie wystartowała.</strong>{' '}
+                    {unpaid.messages.join(' ')}{' '}
+                    {unpaid.reservation.paymentDeadline && <>Zapłać do {formatDateTime(unpaid.reservation.paymentDeadline)} w </>}
+                    <Link to="/dashboard">panelu rezerwacji</Link>.
+                  </div>
+                )}
+                {!spot.isAvailable && <p className="booking-note">Właściciel wstrzymał tę ofertę.</p>}
 
-                <button type="submit" className="btn btn-primary booking-submit" disabled={saving || !canReserve}>
+                <button type="submit" className="btn btn-primary booking-submit" disabled={busy || !canReserve}>
                   <Icon name="shield" size={20} />
-                  {saving
-                    ? 'Rezerwowanie…'
-                    : isAuthenticated
-                      ? `Zarezerwuj i zapłać ${formatMoney(total)}`
-                      : 'Zaloguj się, aby zarezerwować'}
+                  {step === 'reserving' ? 'Tworzenie rezerwacji…'
+                    : step === 'paying' ? 'Przekierowanie do płatności…'
+                      : isAuthenticated ? `Zarezerwuj i zapłać ${formatMoney(total)}`
+                        : 'Zaloguj się, aby zarezerwować'}
                 </button>
                 <p className="booking-footnote">
                   Rezerwując, akceptujesz <Link to="/regulamin">Regulamin</Link> (m.in. 10 min tolerancji i kary za niezwolnienie miejsca).

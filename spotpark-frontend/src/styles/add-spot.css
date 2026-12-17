@@ -244,3 +244,12 @@
   .sp-card { padding: 18px; }
   .sp-price-field { flex-basis: 100%; }
 }
+
+/* Availability hint + server errors */
+.sp-hint {
+  display: flex; gap: 8px; align-items: flex-start; align-self: end; padding: 10px 12px; border-radius: 10px;
+  background: var(--sp-surface-low); border: 1px solid var(--sp-outline); font-size: 12px; line-height: 18px; color: var(--sp-on-surface-variant);
+}
+.sp-hint .icon { flex-shrink: 0; margin-top: 1px; color: var(--sp-primary); }
+.sp-errors { margin: 0; font-size: 13px; }
+.sp-errors ul { margin: 6px 0 0 18px; display: flex; flex-direction: column; gap: 2px; }
